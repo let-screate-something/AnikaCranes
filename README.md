@@ -21,6 +21,7 @@ Use the machine's installed Node.js (22.12 or later); do not install Node.js in 
 | Backend API | `npm run dev:backend` | `http://localhost:4000` |
 
 Create a private `backend/.env` from `backend/.env.example` and set the database and admin credentials there. Never place live credentials in a tracked example file.
+Sample fleet records are inserted only when `SEED_SAMPLE_DATA=true`; leave it `false` when using the existing Neon database.
 
 ## Hostinger deployment settings
 
@@ -38,4 +39,4 @@ Detailed domain, environment, cross-account DNS, and smoke-check instructions ar
 
 ## Tests and builds
 
-The Admin Vite development server proxies API requests to `http://localhost:4000`. Run `npm test`, `npm run lint`, or `npm run build` from the root to check the complete workspace. Backend unit tests use an isolated in-memory PostgreSQL emulator and do not connect to `DATABASE_URL`.
+The Admin Vite development server proxies API requests to `http://localhost:4000`. Vehicle data uses the canonical `/api/vehicles` and `/api/admin/vehicles` endpoints. The public site revalidates inventory reads after 15 seconds so recent Admin edits appear promptly without fetching every time. Run `npm test`, `npm run lint`, or `npm run build` from the root when you want to check the complete workspace. Backend unit tests use an isolated in-memory PostgreSQL emulator and do not connect to `DATABASE_URL`.

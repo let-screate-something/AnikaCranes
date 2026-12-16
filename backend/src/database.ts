@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import type { Enquiry, EnquiryInput, EnquiryStatus, MachineInput, RentalHistory, RentalHistoryInput, SaleHistory, SaleHistoryInput, VehicleInput, VehicleListing, VehicleMode } from "./types.js";
+import type { Enquiry, EnquiryInput, EnquiryStatus, RentalHistory, RentalHistoryInput, SaleHistory, SaleHistoryInput, VehicleInput, VehicleListing, VehicleMode } from "./types.js";
 
 type Queryable = Pick<Pool, "query">;
 
@@ -22,6 +22,7 @@ export async function initializeDatabase(db: Pool): Promise<void> {
       specifications JSONB NOT NULL DEFAULT '{}'::jsonb, vehicle_images BYTEA[] NOT NULL DEFAULT '{}',
       brochure_pdf BYTEA, brochure_filename TEXT, operational_hours INT,
       description TEXT NOT NULL DEFAULT '', rent_per_hour NUMERIC(14,2),
+      condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used')),
       status TEXT NOT NULL DEFAULT 'available', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -32,6 +33,7 @@ export async function initializeDatabase(db: Pool): Promise<void> {
       brochure_pdf BYTEA, brochure_filename TEXT, operational_hours BIGINT,
       description TEXT NOT NULL DEFAULT '', price NUMERIC(14,2),
       units_available INTEGER NOT NULL DEFAULT 1 CHECK (units_available >= 0),
+      condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used')),
       status TEXT NOT NULL DEFAULT 'available', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
@@ -66,19 +68,22 @@ export async function initializeDatabase(db: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_rental_vehicles_status ON rental_vehicles(status);
     CREATE INDEX IF NOT EXISTS idx_sale_vehicles_status ON sale_vehicles(status);
   `);
+  await db.query(`
+    ALTER TABLE rental_vehicles ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used'));
+    ALTER TABLE sale_vehicles ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used'));
+  `);
 }
 
 /** Fill empty photo arrays or replace the exact previous bundled placeholder, preserving uploaded photos. */
 export async function fillVehicleImageDefaults(db: Pool, defaultImage: Buffer, previousDefaultImage?: Buffer): Promise<{ rentals: number; sales: number }> {
   return transaction(db, async (client) => {
     const updateDefaults = async (table: "rental_vehicles" | "sale_vehicles") => {
-      const records = await client.query<{ id: string; vehicle_images: Buffer[] | null }>(`SELECT id,vehicle_images FROM ${table}`);
+      const records = await client.query<{ id: string }>(
+        `SELECT id FROM ${table} WHERE vehicle_images = '{}'::bytea[] OR ($1::bytea IS NOT NULL AND vehicle_images = ARRAY[$1::bytea]::bytea[])`,
+        [previousDefaultImage ?? null],
+      );
       let updated = 0;
       for (const record of records.rows) {
-        const images = record.vehicle_images ?? [];
-        const empty = images.length === 0;
-        const previousPlaceholder = Boolean(previousDefaultImage && images.length === 1 && images[0]?.equals(previousDefaultImage));
-        if (!empty && !previousPlaceholder) continue;
         await client.query(`UPDATE ${table} SET vehicle_images=ARRAY[decode($1,'hex')] WHERE id=$2`, [defaultImage.toString("hex"), record.id]);
         updated++;
       }
@@ -121,13 +126,13 @@ type VehicleDbRow = {
   id:string; registration_number:string; company_name:string; vehicle_name:string|null; category:string|null;
   specifications:Record<string,string>|string; vehicle_images:Buffer[]|null; brochure_pdf:Buffer|null;
   brochure_filename:string|null; operational_hours:number|null; description:string; rent_per_hour:number|null;
-  price:number|null; units_available:number|null; status:VehicleListing["status"]; created_at:Date|string; updated_at:Date|string;
+  price:number|null; units_available:number|null; condition:VehicleListing["condition"]; status:VehicleListing["status"]; created_at:Date|string; updated_at:Date|string;
 };
 function fromVehicleRow(row: VehicleDbRow, mode: VehicleMode): VehicleListing {
   return { id:row.id,registrationNumber:row.registration_number,companyName:row.company_name,vehicleName:row.vehicle_name,
     category:row.category,specifications:json(row.specifications),vehicleImages:row.vehicle_images ?? [],brochurePdf:row.brochure_pdf,
     brochureFilename:row.brochure_filename,operationalHours:row.operational_hours,description:row.description,
-    rentPerHour:row.rent_per_hour,price:row.price,unitsAvailable:row.units_available,status:row.status,
+    rentPerHour:row.rent_per_hour,price:row.price,unitsAvailable:row.units_available,condition:row.condition,status:row.status,
     createdAt:iso(row.created_at),updatedAt:iso(row.updated_at),mode };
 }
 
@@ -161,13 +166,13 @@ export async function createVehicleListing(db:Pool,mode:VehicleMode,input:Vehicl
   const next=values.length+1;
   values.push(input.brochurePdf??null,input.brochureFilename??null,input.operationalHours,input.description);
   if(mode==="rent"){
-    values.push(input.rentPerHour,input.status);
-    await db.query(`INSERT INTO rental_vehicles(id,registration_number,company_name,vehicle_name,category,specifications,vehicle_images,brochure_pdf,brochure_filename,operational_hours,description,rent_per_hour,status)
-      VALUES($1,$2,$3,$4,$5,$6::jsonb,${imagesSql},$${next},$${next+1},$${next+2},$${next+3},$${next+4},$${next+5})`,values);
-  } else {
-    values.push(input.price,input.unitsAvailable,input.status);
-    await db.query(`INSERT INTO sale_vehicles(id,registration_number,company_name,vehicle_name,category,specifications,vehicle_images,brochure_pdf,brochure_filename,operational_hours,description,price,units_available,status)
+    values.push(input.rentPerHour,input.status,input.condition??"used");
+    await db.query(`INSERT INTO rental_vehicles(id,registration_number,company_name,vehicle_name,category,specifications,vehicle_images,brochure_pdf,brochure_filename,operational_hours,description,rent_per_hour,status,condition)
       VALUES($1,$2,$3,$4,$5,$6::jsonb,${imagesSql},$${next},$${next+1},$${next+2},$${next+3},$${next+4},$${next+5},$${next+6})`,values);
+  } else {
+    values.push(input.price,input.unitsAvailable,input.status,input.condition??"used");
+    await db.query(`INSERT INTO sale_vehicles(id,registration_number,company_name,vehicle_name,category,specifications,vehicle_images,brochure_pdf,brochure_filename,operational_hours,description,price,units_available,status,condition)
+      VALUES($1,$2,$3,$4,$5,$6::jsonb,${imagesSql},$${next},$${next+1},$${next+2},$${next+3},$${next+4},$${next+5},$${next+6},$${next+7})`,values);
   }
   return (await getVehicleListing(db,id,mode))!;
 }
@@ -182,6 +187,7 @@ export async function updateVehicleListing(db:Pool,id:string,mode:VehicleMode,in
   if(input.brochureFilename){values.push(input.brochureFilename);sets.push(`brochure_filename=$${values.length}`);}
   values.push(input.operationalHours);sets.push(`operational_hours=$${values.length}`);
   values.push(input.description);sets.push(`description=$${values.length}`);
+  values.push(input.condition??"used");sets.push(`condition=$${values.length}`);
   if(mode==="rent"){values.push(input.rentPerHour);sets.push(`rent_per_hour=$${values.length}`);}
   else {values.push(input.price);sets.push(`price=$${values.length}`);values.push(input.unitsAvailable);sets.push(`units_available=$${values.length}`);}
   values.push(input.status);sets.push(`status=$${values.length}`);values.push(id);
@@ -303,19 +309,18 @@ export async function createSaleHistory(db:Pool,input:SaleHistoryInput):Promise<
   return result.rows[0]?{history:fromSaleHistory(result.rows[0]),remainingUnits:outcome}:"not_found";
 }
 
-type SeedMachine = MachineInput;
-const photo = (name: string) => `/images/${name}.jpeg`;
-const sampleInventory: SeedMachine[] = [
-  { brand:"Sample fleet",name:"30T Telescopic Boom Crane",category:"Cranes",description:"Illustrative sample crane for general lifting and equipment placement.",specifications:{capacity:"30 tonnes",boom:"33 m"},photos:[photo("img1")],branch:"Lucknow, Uttar Pradesh",year:2022,hours:3200,condition:"used",status:"available",rentPerDay:24000,salePrice:null,forRent:true,forSale:false },
-  { brand:"Sample fleet",name:"50T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative all-terrain rental listing for construction and industrial work.",specifications:{capacity:"50 tonnes",boom:"44 m"},photos:[photo("img2")],branch:"Lucknow, Uttar Pradesh",year:2022,hours:2800,condition:"used",status:"available",rentPerDay:32000,salePrice:null,forRent:true,forSale:false },
-  { brand:"Sample fleet",name:"100T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative high-capacity mobile crane rental listing.",specifications:{capacity:"100 tonnes",boom:"60 m"},photos:[photo("img3")],branch:"Lucknow, Uttar Pradesh",year:2021,hours:4300,condition:"used",status:"available",rentPerDay:58000,salePrice:null,forRent:true,forSale:false },
-  { brand:"Sample fleet",name:"250T Lattice Boom Crawler Crane",category:"Cranes",description:"Illustrative crawler crane rental listing for heavy infrastructure work.",specifications:{capacity:"250 tonnes",boom:"84 m"},photos:[photo("img4")],branch:"Kanpur, Uttar Pradesh",year:2020,hours:5100,condition:"used",status:"available",rentPerDay:110000,salePrice:null,forRent:true,forSale:false },
-  { brand:"Sample fleet",name:"40T Low-Bed Transport Trailer",category:"Trailers",description:"Illustrative trailer listing for moving heavy machinery between sites.",specifications:{payload:"40 tonnes"},photos:[photo("img5")],branch:"Ayodhya, Uttar Pradesh",year:2022,hours:1200,condition:"used",status:"available",rentPerDay:18000,salePrice:null,forRent:true,forSale:false },
-  { brand:"Sample dealership",name:"50T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative new dealership listing.",specifications:{capacity:"50 tonnes",boom:"44 m"},photos:[photo("img6")],branch:"Lucknow, Uttar Pradesh",year:2024,hours:0,condition:"new",status:"available",rentPerDay:null,salePrice:12000000,forRent:false,forSale:true },
-  { brand:"Sample dealership",name:"100T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative used dealership listing. Verify service history and availability.",specifications:{capacity:"100 tonnes",boom:"60 m"},photos:[photo("img7")],branch:"Delhi NCR",year:2020,hours:4900,condition:"used",status:"available",rentPerDay:null,salePrice:24000000,forRent:false,forSale:true },
-  { brand:"Sample dealership",name:"250T Lattice Boom Crawler Crane",category:"Cranes",description:"Illustrative used crawler crane listing; sale price available on request.",specifications:{capacity:"250 tonnes",boom:"84 m"},photos:[photo("img8")],branch:"Lucknow, Uttar Pradesh",year:2019,hours:6300,condition:"used",status:"available",rentPerDay:null,salePrice:null,forRent:false,forSale:true },
-  { brand:"Sample dealership",name:"16T Heavy Duty Tipper Truck",category:"Trucks",description:"Illustrative used transport vehicle listing.",specifications:{payload:"16 tonnes"},photos:[photo("img9")],branch:"Kanpur, Uttar Pradesh",year:2022,hours:2200,condition:"used",status:"available",rentPerDay:null,salePrice:3800000,forRent:false,forSale:true },
-  { brand:"Sample dealership",name:"40T Low-Bed Transport Trailer",category:"Trailers",description:"Illustrative new trailer listing for heavy equipment transport.",specifications:{payload:"40 tonnes"},photos:[photo("img10")],branch:"Lucknow, Uttar Pradesh",year:2023,hours:0,condition:"new",status:"available",rentPerDay:null,salePrice:5200000,forRent:false,forSale:true },
+type SeedVehicle = { brand:string;name:string;category:string;description:string;specifications:Record<string,string>;hours:number|null;condition:"new"|"used";status:"available"|"maintenance"|"sold"|"archived";rentPerDay:number|null;salePrice:number|null;forRent:boolean;forSale:boolean };
+const sampleInventory: SeedVehicle[] = [
+  { brand:"Sample fleet",name:"30T Telescopic Boom Crane",category:"Cranes",description:"Illustrative sample crane for general lifting and equipment placement.",specifications:{capacity:"30 tonnes",boom:"33 m"},hours:3200,condition:"used",status:"available",rentPerDay:24000,salePrice:null,forRent:true,forSale:false },
+  { brand:"Sample fleet",name:"50T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative all-terrain rental listing for construction and industrial work.",specifications:{capacity:"50 tonnes",boom:"44 m"},hours:2800,condition:"used",status:"available",rentPerDay:32000,salePrice:null,forRent:true,forSale:false },
+  { brand:"Sample fleet",name:"100T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative high-capacity mobile crane rental listing.",specifications:{capacity:"100 tonnes",boom:"60 m"},hours:4300,condition:"used",status:"available",rentPerDay:58000,salePrice:null,forRent:true,forSale:false },
+  { brand:"Sample fleet",name:"250T Lattice Boom Crawler Crane",category:"Cranes",description:"Illustrative crawler crane rental listing for heavy infrastructure work.",specifications:{capacity:"250 tonnes",boom:"84 m"},hours:5100,condition:"used",status:"available",rentPerDay:110000,salePrice:null,forRent:true,forSale:false },
+  { brand:"Sample fleet",name:"40T Low-Bed Transport Trailer",category:"Trailers",description:"Illustrative trailer listing for moving heavy machinery between sites.",specifications:{payload:"40 tonnes"},hours:1200,condition:"used",status:"available",rentPerDay:18000,salePrice:null,forRent:true,forSale:false },
+  { brand:"Sample dealership",name:"50T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative new dealership listing.",specifications:{capacity:"50 tonnes",boom:"44 m"},hours:0,condition:"new",status:"available",rentPerDay:null,salePrice:12000000,forRent:false,forSale:true },
+  { brand:"Sample dealership",name:"100T All-Terrain Mobile Crane",category:"Cranes",description:"Illustrative used dealership listing. Verify service history and availability.",specifications:{capacity:"100 tonnes",boom:"60 m"},hours:4900,condition:"used",status:"available",rentPerDay:null,salePrice:24000000,forRent:false,forSale:true },
+  { brand:"Sample dealership",name:"250T Lattice Boom Crawler Crane",category:"Cranes",description:"Illustrative used crawler crane listing; sale price available on request.",specifications:{capacity:"250 tonnes",boom:"84 m"},hours:6300,condition:"used",status:"available",rentPerDay:null,salePrice:null,forRent:false,forSale:true },
+  { brand:"Sample dealership",name:"16T Heavy Duty Tipper Truck",category:"Trucks",description:"Illustrative used transport vehicle listing.",specifications:{payload:"16 tonnes"},hours:2200,condition:"used",status:"available",rentPerDay:null,salePrice:3800000,forRent:false,forSale:true },
+  { brand:"Sample dealership",name:"40T Low-Bed Transport Trailer",category:"Trailers",description:"Illustrative new trailer listing for heavy equipment transport.",specifications:{payload:"40 tonnes"},hours:0,condition:"new",status:"available",rentPerDay:null,salePrice:5200000,forRent:false,forSale:true },
 ];
 
 export async function seedDatabase(db: Pool): Promise<void> {
@@ -327,7 +332,7 @@ export async function seedDatabase(db: Pool): Promise<void> {
       await createVehicleListing(db, "rent", { registrationNumber: `DUMMY-RENT-${String(index).padStart(2,"0")}`,
         companyName: sample.brand, vehicleName: sample.name, category: sample.category, specifications: sample.specifications,
         operationalHours: sample.hours, description: sample.description, rentPerHour: sample.rentPerDay ? Math.round(sample.rentPerDay / 8) : null,
-        price: null, unitsAvailable: null, status: sample.status, vehicleImages: [], brochurePdf: null, brochureFilename: null });
+        price: null, unitsAvailable: null, status: sample.status, condition: sample.condition, vehicleImages: [], brochurePdf: null, brochureFilename: null });
     }
   }
   const sales = await db.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM sale_vehicles");
@@ -338,7 +343,7 @@ export async function seedDatabase(db: Pool): Promise<void> {
       await createVehicleListing(db, "sale", { registrationNumber: `DUMMY-SALE-${String(index).padStart(2,"0")}`,
         companyName: sample.brand, vehicleName: sample.name, category: sample.category, specifications: sample.specifications,
         operationalHours: sample.hours, description: sample.description, rentPerHour: null, price: sample.salePrice,
-        unitsAvailable: 1, status: sample.status, vehicleImages: [], brochurePdf: null, brochureFilename: null });
+        unitsAvailable: 1, status: sample.status, condition: sample.condition, vehicleImages: [], brochurePdf: null, brochureFilename: null });
     }
   }
 }

@@ -35,4 +35,4 @@ Connect `server.anikacranes.com` to this app using the DNS record Hostinger disp
 
 ## Verify
 
-After HTTPS is active, confirm `/health`, `/api/machines`, public image and brochure URLs, Admin login from the Admin origin, and enquiry submission from the public site.
+After HTTPS is active, confirm `/health`, `/api/vehicles`, public image and brochure URLs, Admin login from the Admin origin, and enquiry submission from the public site.

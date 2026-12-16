@@ -27,15 +27,13 @@ const db = new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 
 const diagnostics = process.env.NODE_ENV !== "production" || process.env.DB_QUERY_TIMING === "true";
 if (diagnostics) instrumentPoolQueryTiming(db);
 const port = Number(process.env.PORT ?? 4000);
-const adminDistCandidates = [resolve(process.cwd(), "admin/dist"), resolve(process.cwd(), "../admin/dist")];
-const adminDistPath = adminDistCandidates.find(existsSync) ?? adminDistCandidates[1];
 const defaultVehicleImagePath = resolve(process.cwd(), "assets", "AnikaCraneslogo.png");
 const previousDefaultVehicleImagePath = resolve(process.cwd(), "assets", "default-vehicle.jpeg");
 
 async function start(): Promise<void> {
   await initializeDatabase(db);
   await migrateLegacyInventory(db);
-  if (process.env.NODE_ENV !== "production" || process.env.SEED_SAMPLE_DATA === "true") await seedDatabase(db);
+  if (process.env.SEED_SAMPLE_DATA === "true") await seedDatabase(db);
   const defaultVehicleImage = await readFile(defaultVehicleImagePath);
   const previousDefaultVehicleImage = existsSync(previousDefaultVehicleImagePath)
     ? await readFile(previousDefaultVehicleImagePath)
@@ -46,9 +44,8 @@ async function start(): Promise<void> {
   }
   const app = createApiApp({ db, adminEmail: configuredAdminEmail, adminPassword: configuredAdminPassword,
     sessionSecret: configuredSessionSecret,
-    adminOrigin: process.env.ADMIN_ORIGIN, legacyAdminOrigin: process.env.LEGACY_ADMIN_ORIGIN,
+    adminOrigin: process.env.ADMIN_ORIGIN,
     publicOrigin: process.env.PUBLIC_ORIGIN,
-    adminDistPath,
     defaultVehicleImagePath,
     defaultVehicleImage,
     production: process.env.NODE_ENV === "production",

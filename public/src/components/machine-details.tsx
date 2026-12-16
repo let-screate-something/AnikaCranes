@@ -7,7 +7,7 @@ export function MachineDetails({ machine, modal = false }: { machine: Machine; m
     <article className={`machine-details ${modal ? "in-dialog" : ""}`}>
       <div className="details-heading"><div><p className="eyebrow">{machine.forRent && machine.forSale ? "Rental and dealership listing" : machine.forRent ? "Rental machine" : "Dealership listing"}</p><h1>{machine.name}</h1></div></div>
       <div className="details-layout">
-        <div className="details-photo details-gallery">{machine.photos.length ? machine.photos.map((photo, index) => <div className="details-gallery-image" key={photo}><Image src={photo} alt={`${machine.name} photo ${index + 1}`} fill unoptimized sizes="(max-width: 800px) 100vw, 50vw" /></div>) : <div className="machine-no-image" aria-label="No photo provided" />}</div>
+        <div className="details-photo details-gallery">{(machine.photos.length ? machine.photos : ["/images/anika-logo.png"]).map((photo, index) => <div className="details-gallery-image" key={photo}><Image src={photo} alt={`${machine.name} photo ${index + 1}`} fill unoptimized sizes="(max-width: 800px) 100vw, 50vw" onError={(event) => { event.currentTarget.src = "/images/anika-logo.png"; }} /></div>)}</div>
         <div className="details-copy">
           <span className="availability">{machine.status === "available" ? "Available" : machine.status}</span>
           <dl className="spec-grid">

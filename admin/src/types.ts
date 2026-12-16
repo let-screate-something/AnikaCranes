@@ -1,27 +1,16 @@
+import type { EnquiryDto, RentalHistoryDto, SaleHistoryDto, VehicleCondition, VehicleStatus } from "../../shared/api-contract";
+
 export type Machine = {
-  id: string; modelId: string; registrationNumber: string | null; brand: string; name: string; category: "Cranes" | "Trailers" | "Trucks";
+  id: string; registrationNumber: string | null; brand: string; name: string; category: string;
   description: string; specifications: Record<string, string>; photos: string[];
-  hours: number | null; status: "available" | "maintenance" | "sold" | "archived";
+  hours: number | null; status: VehicleStatus; condition: VehicleCondition;
   rentPerHour: number | null; salePrice: number | null; forRent: boolean; forSale: boolean;
   unitsAvailable?: number;
   createdAt: string; updatedAt: string;
 };
-export type MachineDraft = Omit<Machine, "id" | "modelId" | "createdAt" | "updatedAt" | "photos">;
+export type MachineDraft = Omit<Machine, "id" | "createdAt" | "updatedAt" | "photos">;
 export type VehicleUpload = { kind: "image" | "brochure"; name: string; mimeType: string; dataBase64: string };
 
-export type Enquiry = {
-  id: string; userId: string; name: string; phone: string; whatsapp: string | null; email: string | null;
-  vehicleId: string | null; registrationNumber: string | null; machineName: string | null;
-  type: "normal" | "rental" | "buyer"; location: string | null; requestedDate: string | null;
-  details: string | null; status: "live" | "solved"; createdAt: string; solvedAt: string | null;
-};
-
-export type RentalHistory = {
-  id: string; vehicleId: string; registrationNumber: string; vehicleName: string | null;
-  customerName: string; phone: string; paidAmount: number | null; startDate: string; endDate: string; createdAt: string;
-};
-
-export type SaleHistory = {
-  id: string; vehicleId: string; registrationNumber: string; companyName: string; vehicleName: string | null;
-  customerName: string; phone: string; finalPrice: number; soldDate: string; createdAt: string;
-};
+export type Enquiry = EnquiryDto;
+export type RentalHistory = RentalHistoryDto;
+export type SaleHistory = SaleHistoryDto;

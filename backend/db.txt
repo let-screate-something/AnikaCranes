@@ -14,11 +14,12 @@ One record represents a rental vehicle listing.
 | `vehicle_name` | TEXT | Optional readable name for listings |
 | `category` | TEXT | Optional filter category, such as crane, truck, or trailer |
 | `specifications` | JSONB NOT NULL DEFAULT `{}` | Flexible vehicle specifications |
-| `vehicle_images` | BYTEA[]  | uploaded image only one image per vehical |
+| `vehicle_images` | BYTEA[] NOT NULL DEFAULT `{}` | Uploaded images; empty listings receive the approved logo fallback |
 | `brochure_pdf` | BYTEA | Uploaded brochure PDF bytes |
 | `operational_hours` | INT | Optional meter reading |
 | `description` | TEXT NOT NULL DEFAULT `''` | Listing description |
 | `rent_per_hour` | NUMERIC(14,2) | Hourly rent; NULL means contact for a quote |
+| `condition` | TEXT NOT NULL DEFAULT `'used'` CHECK (`condition` IN (`'new'`, `'used'`)) | New or used listing condition |
 | `status` | TEXT NOT NULL DEFAULT `'available'` | Availability/maintenance/archive state |
 | `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | Creation time |
 | `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | Last update time |
@@ -42,6 +43,7 @@ One record represents a sale listing and its available quantity. Rental-only fie
 | `description` | TEXT NOT NULL DEFAULT `''` | Listing description |
 | `price` | NUMERIC(14,2) | Sale price; NULL means contact for a quote |
 | `units_available` | INTEGER NOT NULL DEFAULT 1 CHECK (`units_available` >= 0) | Number of units available for sale |
+| `condition` | TEXT NOT NULL DEFAULT `'used'` CHECK (`condition` IN (`'new'`, `'used'`)) | New or used listing condition |
 | `status` | TEXT NOT NULL DEFAULT `'available'` | Availability/maintenance/archive state |
 | `created_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | Creation time |
 | `updated_at` | TIMESTAMPTZ NOT NULL DEFAULT NOW() | Last update time |
@@ -117,6 +119,7 @@ Retained as the website's enquiry inbox. A row may refer to a rental vehicle, a 
 ## Rules and migration notes
 
 - The API alone reads and writes these tables.
+- `SEED_SAMPLE_DATA=true` explicitly opts into inserting sample listings; normal development startup does not seed the configured database.
 - Rental listings use hourly rates and available unit counts; sale listings use sale prices and available unit counts.
 - A vehicle may be listed for rent, sale, or both by creating a record in the corresponding table. If both listings should represent the exact same physical vehicle, the matching registration number links the records; each table keeps its own independent row and id.
 - Image and PDF bytes are stored directly in PostgreSQL. The API returns file endpoints/metadata to the clients, not base64 blobs in listing JSON.

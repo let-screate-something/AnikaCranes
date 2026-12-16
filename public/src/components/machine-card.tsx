@@ -5,11 +5,11 @@ export function MachineCard({ machine, mode, onView }: { machine: Machine; mode:
   return (
     <article className="machine-card">
       <div className="machine-image">
-        {machine.photos[0] ? <Image src={machine.photos[0]} alt={`${getMachineCapacity(machine)} ${machine.name}`} fill unoptimized sizes="(max-width: 700px) 100vw, (max-width: 1100px) 50vw, 33vw" /> : <div className="machine-no-image" aria-label="No photo provided" />}
+        <Image src={machine.photos[0] || "/images/anika-logo.png"} alt={`${getMachineCapacity(machine)} ${machine.name}`} fill unoptimized sizes="(max-width: 700px) 100vw, (max-width: 1100px) 50vw, 33vw" onError={(event) => { event.currentTarget.src = "/images/anika-logo.png"; }} />
         <span className="image-label">{mode === "rent" ? "Available to rent" : "Available to buy"}</span>
       </div>
       <div className="machine-info">
-        <div className="machine-category">{machine.category} <span>·</span> {machine.year}</div>
+        <div className="machine-category">{machine.category}</div>
         <h3>{machine.name}</h3>
         <div className="machine-meta"><span>{getMachineCapacity(machine)}</span><span>{machine.registrationNumber ?? machine.category}</span></div>
         <div className="machine-card-bottom"><strong>{mode === "rent" ? `Rent: ${formatPrice(machine.rentPerHour)} / hour` : `Price: ${formatPrice(machine.salePrice)}`}</strong></div>

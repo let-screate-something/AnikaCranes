@@ -11,6 +11,7 @@ import { requestTimingMiddleware } from "./diagnostics.js";
 import { clearSession, issueSession, requireAdmin, safeEqual } from "./auth.js";
 import { createCanonicalEnquiry, createRentalHistory, createSaleHistory, createVehicleListing, deleteLinkedVehicleListings, getVehicleListing, listCanonicalEnquiries, listRentalHistory, listSaleHistory, listVehicleListings, updateCanonicalEnquiryStatus, updateVehicleListing } from "./database.js";
 import { enquiryInputSchema, rentalHistoryInputSchema, saleHistoryInputSchema, vehicleInputSchema } from "./validation.js";
+import type { VehicleDto } from "../../shared/api-contract.js";
 
 export type ApiOptions = {
   db: Pool;
@@ -18,9 +19,7 @@ export type ApiOptions = {
   adminPassword: string;
   sessionSecret: string;
   adminOrigin?: string;
-  legacyAdminOrigin?: string;
   publicOrigin?: string;
-  adminDistPath?: string;
   defaultVehicleImagePath?: string;
   defaultVehicleImage?: Buffer;
   production?: boolean;
@@ -38,14 +37,14 @@ export function createApiApp(options: ApiOptions) {
   const routeId = (req: express.Request) => typeof req.params.id === "string" ? req.params.id : undefined;
 
   app.disable("x-powered-by");
-  // Public vehicle photos are served by Render and embedded by the Vercel site.
+  // Allow the public site and separate Admin app to display API-hosted vehicle photos.
   app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
-  const allowedOrigins = new Set([options.adminOrigin, options.legacyAdminOrigin, options.publicOrigin, ...(options.production ? [] : ["http://localhost:5173"])]
+  const allowedOrigins = new Set([options.adminOrigin, options.publicOrigin, ...(options.production ? [] : ["http://localhost:5173"])]
     .filter((origin): origin is string => Boolean(origin)));
   app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)), credentials: true }));
   if (options.diagnostics) app.use(requestTimingMiddleware);
   if (secure) {
-    const allowedAdminOrigins = new Set([options.adminOrigin, options.legacyAdminOrigin].filter(Boolean));
+    const allowedAdminOrigins = new Set([options.adminOrigin].filter(Boolean));
     app.use("/api/admin", (req, res, next) => {
       if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method) && !allowedAdminOrigins.has(req.get("origin"))) {
         res.status(403).json({ error: "Request origin is not allowed." });
@@ -54,7 +53,8 @@ export function createApiApp(options: ApiOptions) {
       next();
     });
   }
-  app.use(express.json({ limit: "20mb" }));
+  // Supports the Admin's documented maximum of 12 × 5 MB images plus a 10 MB PDF after base64 encoding.
+  app.use(express.json({ limit: "100mb" }));
   app.use(cookieParser());
 
   const loginLimiter = rateLimit({
@@ -80,18 +80,27 @@ export function createApiApp(options: ApiOptions) {
     );
   });
 
-  const presentVehicle = (vehicle: Awaited<ReturnType<typeof getVehicleListing>>) => vehicle && ({
-    ...vehicle,
-    vehicleImages: undefined,
-    brochurePdf: undefined,
+  const presentVehicle = (vehicle: NonNullable<Awaited<ReturnType<typeof getVehicleListing>>>): VehicleDto => ({
+    id: vehicle.id,
+    mode: vehicle.mode,
+    registrationNumber: vehicle.registrationNumber,
+    companyName: vehicle.companyName,
+    vehicleName: vehicle.vehicleName,
+    category: vehicle.category,
+    specifications: vehicle.specifications,
     photos: vehicle.vehicleImages.length
       ? vehicle.vehicleImages.map((_image, index) => `/api/vehicles/${vehicle.id}/images/${index}?mode=${vehicle.mode}`)
       : ["/api/default-vehicle-image"],
     brochureUrl: vehicle.brochurePdf ? `/api/vehicles/${vehicle.id}/brochure?mode=${vehicle.mode}` : null,
-    modelId: vehicle.id, brand: vehicle.companyName, name: vehicle.vehicleName ?? vehicle.registrationNumber,
-    branch: "", year: new Date(vehicle.createdAt).getFullYear(), hours: vehicle.operationalHours, condition: "used",
-    salePrice: vehicle.price,
-    forRent: vehicle.mode === "rent", forSale: vehicle.mode === "sale",
+    operationalHours: vehicle.operationalHours,
+    description: vehicle.description,
+    rentPerHour: vehicle.rentPerHour,
+    price: vehicle.price,
+    unitsAvailable: vehicle.unitsAvailable,
+    condition: vehicle.condition,
+    status: vehicle.status,
+    createdAt: vehicle.createdAt,
+    updatedAt: vehicle.updatedAt,
   });
   app.get("/api/vehicles", async (req, res) => {
     const mode = req.query.mode;
@@ -139,7 +148,7 @@ export function createApiApp(options: ApiOptions) {
     const data = { registrationNumber: input.registrationNumber, companyName: input.companyName, vehicleName: input.vehicleName,
       category: input.category, specifications: input.specifications, operationalHours: input.operationalHours, description: input.description,
       rentPerHour: mode === "rent" ? input.rentPerHour ?? null : null, price: mode === "sale" ? input.price ?? null : null,
-      unitsAvailable: mode === "sale" ? input.unitsAvailable ?? 1 : null, status: input.status,
+      unitsAvailable: mode === "sale" ? input.unitsAvailable ?? 1 : null, status: input.status, condition: input.condition ?? existing?.condition ?? "used",
       vehicleImages: images.length ? images : existing?.vehicleImages.length ? existing.vehicleImages : [await getDefaultVehicleImage()],
       brochurePdf: brochure ?? existing?.brochurePdf ?? null,
       brochureFilename: input.brochureFilename ?? existing?.brochureFilename ?? null };
@@ -180,20 +189,6 @@ export function createApiApp(options: ApiOptions) {
     res.status(204).end();
   });
 
-  app.get("/api/machines", async (req, res) => {
-    const mode = req.query.mode;
-    if (mode !== undefined && mode !== "rent" && mode !== "sale") {
-      res.status(400).json({ error: "Mode must be rent or sale." });
-      return;
-    }
-    const vehicles = await listVehicleListings(options.db, {
-      mode: mode as "rent" | "sale" | undefined,
-      category: typeof req.query.category === "string" ? req.query.category : undefined,
-      search: typeof req.query.search === "string" ? req.query.search : undefined,
-    });
-    res.json({ machines: vehicles.map((vehicle) => presentVehicle(vehicle)) });
-  });
-
   app.post("/api/admin/vehicles/:id/files", adminOnly, async (req, res) => {
     const upload = req.body as { files?: Array<{kind?: string;name?: string;mimeType?: string;dataBase64?: string}> };
     if (!Array.isArray(upload.files) || upload.files.length < 1 || upload.files.length > 13) { res.status(400).json({ error: "Choose up to 12 photos and one brochure." }); return; }
@@ -219,7 +214,7 @@ export function createApiApp(options: ApiOptions) {
       operationalHours: existing.operationalHours, description: existing.description, rentPerHour: existing.rentPerHour, price: existing.price,
       unitsAvailable: existing.unitsAvailable, vehicleImages: imageBuffers.length ? imageBuffers : existing.vehicleImages.length ? existing.vehicleImages : [await getDefaultVehicleImage()],
       brochurePdf: brochureFile?.data ?? existing.brochurePdf, brochureFilename: brochureFile?.originalName ?? existing.brochureFilename,
-      status: existing.status };
+      status: existing.status, condition: existing.condition };
     await updateVehicleListing(options.db, existing.id, existing.mode, mediaInput);
     const otherTable = existing.mode === "rent" ? "sale_vehicles" : "rental_vehicles";
     const counterpart = await options.db.query<{id:string}>(`SELECT id FROM ${otherTable} WHERE registration_number=$1`,[existing.registrationNumber]);
@@ -257,21 +252,16 @@ export function createApiApp(options: ApiOptions) {
       res.status(401).json({ error: "Email or password is incorrect." });
       return;
     }
-    const sameSite = secure && req.get("origin") === options.legacyAdminOrigin ? "none" : secure ? "lax" : "strict";
+    const sameSite = secure ? "lax" : "strict";
     issueSession(res, options.adminEmail, options.sessionSecret, secure, sameSite);
     res.json({ email: options.adminEmail });
   });
 
   app.get("/api/admin/me", adminOnly, (_req, res) => res.json({ email: options.adminEmail }));
   app.post("/api/admin/logout", adminOnly, (req, res) => {
-    const sameSite = secure && req.get("origin") === options.legacyAdminOrigin ? "none" : secure ? "lax" : "strict";
+    const sameSite = secure ? "lax" : "strict";
     clearSession(res, secure, sameSite);
     res.status(204).end();
-  });
-
-  app.get("/api/admin/machines", adminOnly, async (_req, res) => {
-    const vehicles = await listVehicleListings(options.db, { includeUnavailable: true });
-    res.json({ machines: vehicles.map((vehicle) => presentVehicle(vehicle)) });
   });
 
   app.get("/api/admin/enquiries", adminOnly, async (_req, res) => {
@@ -318,13 +308,6 @@ export function createApiApp(options: ApiOptions) {
     if (result === "out_of_stock") { res.status(409).json({ error: "This sale listing has no available units." }); return; }
     res.status(201).json(result);
   });
-
-  if (options.adminDistPath) {
-    app.use("/admin", express.static(options.adminDistPath, { index: false, redirect: false }));
-    app.get(/^\/admin(?:\/.*)?\/?$/, (_req, res, next) => {
-      res.sendFile(join(options.adminDistPath!, "index.html"), (error) => { if (error) next(error); });
-    });
-  }
 
   const errors: ErrorRequestHandler = (error, _req, res, _next) => {
     console.error("API request failed", error);

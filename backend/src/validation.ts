@@ -20,6 +20,7 @@ export const vehicleInputSchema = z.object({
   rentPerHour: nullableNumber.optional(),
   price: nullableNumber.optional(),
   unitsAvailable: nullableInteger.optional(),
+  condition: z.enum(["new", "used"]).optional(),
   status: z.enum(["available", "maintenance", "sold", "archived"]).default("available"),
   vehicleImagesBase64: z.array(z.string()).max(12).optional(),
   brochureBase64: z.string().optional(),

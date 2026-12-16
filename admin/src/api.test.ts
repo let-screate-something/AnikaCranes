@@ -6,6 +6,9 @@ import type { VehicleUpload } from "./types";
 afterEach(() => vi.unstubAllGlobals());
 
 const jsonResponse = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+const vehicle = (id: string) => ({ id, mode: "rent", registrationNumber: "UP32RENT1", companyName: "Anika", vehicleName: "Crane",
+  category: "Cranes", specifications: {}, photos: [], brochureUrl: null, operationalHours: null, description: "",
+  rentPerHour: null, price: null, unitsAvailable: null, condition: "used", status: "available", createdAt: "2026-01-01", updatedAt: "2026-01-01" });
 
 describe("canonical vehicle save requests", () => {
   it("checks whether the backend is available without an admin session", async () => {
@@ -19,11 +22,11 @@ describe("canonical vehicle save requests", () => {
   it("shows a direct message when the API cannot be reached", async () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
 
-    await expect(api.health()).rejects.toThrow("Could not reach the API server.");
+    await expect(api.health()).rejects.toThrow("Could not reach the Anika backend.");
   });
 
   it("updates a rental listing and sends its replacement image with the vehicle fields", async () => {
-    const fetchMock=vi.fn().mockResolvedValue(jsonResponse({vehicle:{id:"rental-1"}}));
+    const fetchMock=vi.fn().mockResolvedValue(jsonResponse({vehicle:vehicle("rental-1")}));
     vi.stubGlobal("fetch",fetchMock);
     const draft={...blankMachine,registrationNumber:"UP32RENT1",brand:"Anika",name:"Crane",forRent:true,forSale:false};
     const uploads:VehicleUpload[]=[
@@ -44,7 +47,7 @@ describe("canonical vehicle save requests", () => {
   });
 
   it("sends sale quantity and all selected sale photos", async () => {
-    const fetchMock=vi.fn().mockResolvedValue(jsonResponse({vehicle:{id:"sale-1"}}));
+    const fetchMock=vi.fn().mockResolvedValue(jsonResponse({vehicle:{...vehicle("sale-1"),mode:"sale",price:2500000,unitsAvailable:3}}));
     vi.stubGlobal("fetch",fetchMock);
     const draft={...blankMachine,registrationNumber:"UP32SALE1",forRent:false,forSale:true,salePrice:2500000,unitsAvailable:3};
     const uploads:VehicleUpload[]=Array.from({length:2},(_,index)=>({kind:"image",name:`${index}.jpg`,mimeType:"image/jpeg",dataBase64:`photo-${index}`}));

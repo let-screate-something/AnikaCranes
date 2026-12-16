@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("next/cache", () => ({ unstable_cache: (load: (...args: never[]) => unknown) => load }));
 import { getApiUrl } from "./api-url";
 import { getPublicMachine, getPublicMachines } from "./machines";
 import { applyMachineLimit, filterMachines, formatPrice, type Machine } from "./machine-types";
@@ -15,27 +16,31 @@ afterEach(() => {
 });
 
 const machine: Machine = {
-  id: "unit-1", modelId: "model-1", registrationNumber: null, brand: "Anika", name: "50T Mobile Crane", category: "Cranes",
+  id: "unit-1", registrationNumber: "UP32TEST", brand: "Anika", name: "50T Mobile Crane", category: "Cranes",
   description: "Sample unit", specifications: { capacity: "50 tonnes", boom: "44 m" }, photos: ["/images/crane.jpg"],
-  branch: "Lucknow", year: 2024, hours: 100, condition: "used", status: "available", rentPerHour: 32000,
+  hours: 100, condition: "used", status: "available", rentPerHour: 32000,
   salePrice: null, forRent: true, forSale: false, createdAt: "2026-01-01", updatedAt: "2026-01-01",
 };
+const vehicle = { id: machine.id, mode: "rent", registrationNumber: "UP32TEST", companyName: "Anika", vehicleName: machine.name,
+  category: "Cranes", specifications: machine.specifications, photos: machine.photos, brochureUrl: null, operationalHours: 100,
+  description: machine.description, rentPerHour: 32000, price: null, unitsAvailable: null, condition: "used", status: "available",
+  createdAt: machine.createdAt, updatedAt: machine.updatedAt };
 
 describe("public inventory API client", () => {
   it("uses the configured backend origin in production", () => {
     environment.NODE_ENV = "production";
-    process.env.ANIKA_API_URL = "https://anika-api-admin.onrender.com/";
-    expect(getApiUrl()).toBe("https://anika-api-admin.onrender.com");
+    process.env.ANIKA_API_URL = "https://server.anikacranes.com/";
+    expect(getApiUrl()).toBe("https://server.anikacranes.com");
   });
 
-  it("loads the requested listing mode from the backend without caching", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ machines: [machine] }), { status: 200 }));
+  it("loads the requested listing mode from the canonical vehicle endpoint", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ vehicles: [vehicle] }), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
     process.env.ANIKA_API_URL = "http://api.example.test/";
 
     const result = await getPublicMachines("rent");
 
-    expect(fetchMock).toHaveBeenCalledWith("http://api.example.test/api/machines?mode=rent", { cache: "no-store" });
+    expect(fetchMock).toHaveBeenCalledWith("http://api.example.test/api/vehicles?mode=rent", { cache: "no-store" });
     expect(result).toEqual({
       machines: [{ ...machine, photos: ["http://api.example.test/images/crane.jpg"] }],
       unavailable: false,
@@ -54,13 +59,13 @@ describe("public inventory API client", () => {
     expect(result).toEqual({ machines: [], unavailable: true });
   });
 
-  it("resolves a direct machine link against current API inventory", async () => {
+  it("loads one vehicle for a direct link", async () => {
     vi.stubGlobal("fetch", vi.fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ machines: [machine] }), { status: 200 }))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ machines: [machine] }), { status: 200 })));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ vehicle }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 })));
     const apiMachine = { ...machine, photos: ["http://localhost:4000/images/crane.jpg"] };
     await expect(getPublicMachine("unit-1")).resolves.toEqual({ machine: apiMachine, unavailable: false });
-    await expect(getPublicMachine("missing")).resolves.toEqual({ machine: undefined, unavailable: false });
+    await expect(getPublicMachine("missing")).resolves.toEqual({ unavailable: false });
   });
 });
 

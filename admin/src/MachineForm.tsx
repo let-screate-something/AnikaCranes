@@ -3,7 +3,7 @@ import type { Machine, MachineDraft, VehicleUpload } from "./types";
 
 const blankMachine: MachineDraft = {
   registrationNumber: "", brand: "", name: "", category: "Cranes", description: "", specifications: {},
-  hours: null, status: "available",
+  hours: null, status: "available", condition: "used",
   rentPerHour: null, salePrice: null, forRent: true, forSale: false, unitsAvailable: 1,
 };
 
@@ -15,7 +15,7 @@ export function MachineForm({ machine, onSave, onCancel, saving, error }: {
   const [draft, setDraft] = useState<MachineDraft>(() => machine ? {
     registrationNumber: machine.registrationNumber ?? "", brand: machine.brand, name: machine.name, category: machine.category, description: machine.description,
     specifications: { ...machine.specifications },
-    hours: machine.hours, status: machine.status, rentPerHour: machine.rentPerHour,
+    hours: machine.hours, status: machine.status, condition: machine.condition, rentPerHour: machine.rentPerHour,
     salePrice: machine.salePrice, forRent: machine.forRent, forSale: machine.forSale, unitsAvailable: machine.unitsAvailable ?? 1,
   } : blankMachine);
   const set = <K extends keyof MachineDraft>(key: K, value: MachineDraft[K]) => setDraft((current) => ({ ...current, [key]: value }));
@@ -50,7 +50,8 @@ export function MachineForm({ machine, onSave, onCancel, saving, error }: {
           <label>Vehicle registration number<input required value={draft.registrationNumber ?? ""} onChange={(e) => set("registrationNumber", e.target.value)} placeholder="e.g. UP32AB1234" /></label>
           <label>Company name<input required value={draft.brand} onChange={(e) => set("brand", e.target.value)} /></label>
           <label>Model / machine name<input required value={draft.name} onChange={(e) => set("name", e.target.value)} /></label>
-          <label>Category<select value={draft.category} onChange={(e) => set("category", e.target.value as MachineDraft["category"])}><option>Cranes</option><option>Trailers</option><option>Trucks</option></select></label>
+          <label>Category<select value={draft.category} onChange={(e) => set("category", e.target.value)}>{!["Cranes", "Trailers", "Trucks"].includes(draft.category) && <option value={draft.category}>{draft.category}</option>}<option>Cranes</option><option>Trailers</option><option>Trucks</option></select></label>
+          <label>Vehicle condition<select value={draft.condition} onChange={(e) => set("condition", e.target.value as MachineDraft["condition"])}><option value="new">New</option><option value="used">Used</option></select></label>
           <label>Operational hours<input type="number" min="0" value={draft.hours ?? ""} onChange={(e) => set("hours", e.target.value ? Number(e.target.value) : null)} /></label>
           <label>Status<select value={draft.status} onChange={(e) => set("status", e.target.value as MachineDraft["status"])}><option value="available">Available</option><option value="maintenance">Under maintenance</option><option value="sold">Sold</option><option value="archived">Archived</option></select></label>
           <label>Rent per hour (₹)<input type="number" min="0" value={draft.rentPerHour ?? ""} onChange={(e) => set("rentPerHour", e.target.value ? Number(e.target.value) : null)} placeholder="Blank = on request" /></label>

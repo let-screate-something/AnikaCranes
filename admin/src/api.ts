@@ -1,16 +1,15 @@
 /// <reference types="vite/client" />
 import type { Enquiry, Machine, MachineDraft, RentalHistory, SaleHistory, VehicleUpload } from "./types";
+import type { VehicleDto } from "../../shared/api-contract";
 
-const apiBaseUrl = (import.meta.env.VITE_COLOCATED_ADMIN === "true"
-  ? ""
-  : import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? "https://server.anikacranes.com" : "")).replace(/\/$/, "");
+const apiBaseUrl = (import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? "https://server.anikacranes.com" : "")).replace(/\/$/, "");
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`${apiBaseUrl}${path}`, { ...init, credentials: "include", headers: { "Content-Type": "application/json", ...init?.headers } });
   } catch {
-    throw new Error("Could not reach the API server. Start the combined backend server, then open Admin at http://localhost:4000/admin.");
+    throw new Error("Could not reach the Anika backend. Check that it is running and that the Admin API URL or local Vite proxy points to it.");
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({})) as { error?: string; details?: { fieldErrors?: Record<string, string[]> } };
@@ -19,6 +18,34 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+function resolveAssetUrl(path: string): string {
+  const base = apiBaseUrl || window.location.origin;
+  return path.startsWith("/") ? new URL(path, `${base}/`).toString() : path;
+}
+
+function toMachine(vehicle: VehicleDto): Machine {
+  return {
+    id: vehicle.id,
+    registrationNumber: vehicle.registrationNumber,
+    brand: vehicle.companyName,
+    name: vehicle.vehicleName ?? vehicle.registrationNumber,
+    category: vehicle.category ?? "Other",
+    description: vehicle.description,
+    specifications: vehicle.specifications,
+    photos: vehicle.photos.map(resolveAssetUrl),
+    hours: vehicle.operationalHours,
+    status: vehicle.status,
+    condition: vehicle.condition,
+    rentPerHour: vehicle.rentPerHour,
+    salePrice: vehicle.price,
+    forRent: vehicle.mode === "rent",
+    forSale: vehicle.mode === "sale",
+    unitsAvailable: vehicle.unitsAvailable ?? undefined,
+    createdAt: vehicle.createdAt,
+    updatedAt: vehicle.updatedAt,
+  };
 }
 
 function toVehiclePayload(machine: MachineDraft, files: VehicleUpload[], mode: "rent" | "sale") {
@@ -34,6 +61,7 @@ function toVehiclePayload(machine: MachineDraft, files: VehicleUpload[], mode: "
       .filter(([key, value]) => key.length > 0 && value.length > 0)),
     operationalHours: machine.hours,
     description: machine.description,
+    condition: machine.condition ?? "used",
     rentPerHour: mode === "rent" ? machine.rentPerHour : null,
     price: mode === "sale" ? machine.salePrice : null,
     unitsAvailable: mode === "sale" ? machine.unitsAvailable ?? 1 : null,
@@ -45,11 +73,11 @@ function toVehiclePayload(machine: MachineDraft, files: VehicleUpload[], mode: "
 }
 
 async function saveVehicle(path: string, machine: MachineDraft, files: VehicleUpload[], mode: "rent" | "sale", method: "POST" | "PUT") {
-  const result = await request<{ vehicle: Machine }>(`${path}?mode=${mode}`, {
+  const result = await request<{ vehicle: VehicleDto }>(`${path}?mode=${mode}`, {
     method,
     body: JSON.stringify(toVehiclePayload(machine, files, mode)),
   });
-  return result.vehicle;
+  return toMachine(result.vehicle);
 }
 
 export const api = {
@@ -57,7 +85,10 @@ export const api = {
   me: () => request<{ email: string }>("/api/admin/me"),
   login: (email: string, password: string) => request<{ email: string }>("/api/admin/login", { method: "POST", body: JSON.stringify({ email, password }) }),
   logout: () => request<void>("/api/admin/logout", { method: "POST" }),
-  machines: () => request<{ machines: Machine[] }>("/api/admin/machines"),
+  machines: async () => {
+    const result = await request<{ vehicles: VehicleDto[] }>("/api/admin/vehicles");
+    return { machines: result.vehicles.map(toMachine) };
+  },
   enquiries: () => request<{ enquiries: Enquiry[] }>("/api/admin/enquiries"),
   rentalHistory: () => request<{ history: RentalHistory[] }>("/api/admin/history/rentals"),
   createRentalHistory: (record: { vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string; paidAmount: number | null; startDate: string; endDate: string }) =>

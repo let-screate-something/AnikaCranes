@@ -6,9 +6,9 @@ import { PageIntro } from "@/components/page-intro";
 export const metadata: Metadata = { title: "Services" };
 
 const services = [
-  { title: "Crane rental", description: "Lifting and erection work. Share the load, height, site and dates so we can suggest the right crane.", image: "/images/img2.jpeg", alt: "Mobile crane for lifting work", href: "/rent", link: "See cranes on rent" },
-  { title: "Transport vehicles", description: "Trailers and trucks to move machinery and materials between project sites.", image: "/images/img9.jpeg", alt: "Transport vehicle for site logistics", href: "/rent", link: "See vehicles on rent" },
-  { title: "Sales and dealership", description: "Buy cranes and transport vehicles, with help choosing what suits your work.", image: "/images/img6.jpeg", alt: "Machine available through the dealership", href: "/buy", link: "See machines for sale" },
+  { title: "Crane rental", description: "Lifting and erection work. Share the load, height, site and dates so we can suggest the right crane.", image: "/images/img18.jpeg", alt: "Mobile crane for lifting work", href: "/rent", link: "See cranes on rent" },
+  { title: "Transport vehicles", description: "Trailers and trucks to move machinery and materials between project sites.", image: "/images/hero-fleet.jpg", alt: "Transport vehicle for site logistics", href: "/rent", link: "See vehicles on rent" },
+  { title: "Sales and dealership", description: "Buy cranes and transport vehicles, with help choosing what suits your work.", image: "/images/img18.jpeg", alt: "Machine available through the dealership", href: "/buy", link: "See machines for sale" },
 ];
 
 export default function ServicesPage() {

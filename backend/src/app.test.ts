@@ -15,14 +15,14 @@ afterAll(async () => { await db.end(); });
 
 describe("inventory and admin API", () => {
   it("serves only available rental sample machines to the public", async () => {
-    const response = await request(app).get("/api/machines?mode=rent").expect(200);
-    expect(response.body.machines).toHaveLength(5);
-    expect(response.body.machines.every((machine: { forRent: boolean; status: string }) => machine.forRent && machine.status === "available")).toBe(true);
+    const response = await request(app).get("/api/vehicles?mode=rent").expect(200);
+    expect(response.body.vehicles).toHaveLength(5);
+    expect(response.body.vehicles.every((machine: { mode: string; status: string }) => machine.mode === "rent" && machine.status === "available")).toBe(true);
   });
 
   it("serves the bundled Anika logo for a vehicle with no uploaded photos", async () => {
-    const vehicles = await request(app).get("/api/machines?mode=sale").expect(200);
-    const vehicle = vehicles.body.machines[0] as { id: string };
+    const vehicles = await request(app).get("/api/vehicles?mode=sale").expect(200);
+    const vehicle = vehicles.body.vehicles[0] as { id: string };
     const listing = await request(app).get(`/api/vehicles/${vehicle.id}?mode=sale`).expect(200);
     expect(listing.body.vehicle.photos).toEqual(["/api/default-vehicle-image"]);
     const image = await request(app).get(listing.body.vehicle.photos[0]).expect(200).expect("Content-Type", /image\/png/)
@@ -48,44 +48,39 @@ describe("inventory and admin API", () => {
   });
 
   it("protects admin inventory and supports sign-in, edit access, and sign-out", async () => {
-    await request(app).get("/api/admin/machines").expect(401);
+    await request(app).get("/api/admin/vehicles").expect(401);
     const client = request.agent(app);
     await client.post("/api/admin/login").send({ email: "admin@example.test", password: "wrong" }).expect(401);
     const login=await client.post("/api/admin/login").send({ email: "admin@example.test", password: "correct-local-password" }).expect(200);
     expect(login.headers["set-cookie"][0]).toContain("SameSite=Strict");
-    const machines = await client.get("/api/admin/machines").expect(200);
-    expect(machines.body.machines).toHaveLength(10);
+    const machines = await client.get("/api/admin/vehicles").expect(200);
+    expect(machines.body.vehicles).toHaveLength(10);
     await client.post("/api/admin/logout").expect(204);
-    await client.get("/api/admin/machines").expect(401);
+    await client.get("/api/admin/vehicles").expect(401);
   });
 
   it("allows browser API requests from the configured public website origin", async()=>{
-    const response=await request(app).get("/api/machines?mode=rent").set("Origin","https://public.example.test").expect(200);
+    const response=await request(app).get("/api/vehicles?mode=rent").set("Origin","https://public.example.test").expect(200);
     expect(response.headers["access-control-allow-origin"]).toBe("https://public.example.test");
   });
 
-  it("uses same-site cookies for co-hosted Admin and preserves the old Vercel Admin during cutover",async()=>{
+  it("allows only the configured Admin origin in production",async()=>{
     const productionApp=createApiApp({db,adminEmail:"admin@example.test",adminPassword:"correct-local-password",
       sessionSecret:"test-secret-that-is-long-enough",adminOrigin:"https://admin.example.test",
-      legacyAdminOrigin:"https://anika-enterprices.vercel.app",publicOrigin:"https://public.example.test",production:true});
+      publicOrigin:"https://public.example.test",production:true});
     await request(productionApp).post("/api/admin/login").set("Origin","https://public.example.test")
       .send({email:"admin@example.test",password:"correct-local-password"}).expect(403);
     const login=await request(productionApp).post("/api/admin/login").set("Origin","https://admin.example.test")
       .send({email:"admin@example.test",password:"correct-local-password"}).expect(200);
     expect(login.headers["set-cookie"][0]).toContain("SameSite=Lax");
     expect(login.headers["set-cookie"][0]).toContain("Secure");
-    const legacy=request.agent(productionApp);
-    const legacyLogin=await legacy.post("/api/admin/login").set("Origin","https://anika-enterprices.vercel.app")
-      .send({email:"admin@example.test",password:"correct-local-password"}).expect(200);
-    expect(legacyLogin.headers["set-cookie"][0]).toContain("SameSite=None");
-    const token=createSessionToken("admin@example.test","test-secret-that-is-long-enough");
-    await legacy.post("/api/admin/logout").set("Origin","https://anika-enterprices.vercel.app")
-      .set("Cookie",`anika_admin_session=${token}`).expect(204);
+    await request(productionApp).post("/api/admin/login").set("Origin","https://anika-enterprices.vercel.app")
+      .send({email:"admin@example.test",password:"correct-local-password"}).expect(403);
     await request(productionApp).post("/api/admin/logout").set("Origin","https://public.example.test").expect(403);
   });
 
   it("stores a public query and lets an admin solve it", async () => {
-    const machine = (await request(app).get("/api/machines?mode=rent").expect(200)).body.machines[0] as { id: string };
+    const machine = (await request(app).get("/api/vehicles?mode=rent").expect(200)).body.vehicles[0] as { id: string };
     await db.query("UPDATE rental_vehicles SET registration_number = $1 WHERE id = $2", ["UP32XY7788", machine.id]);
     const submitted = await request(app).post("/api/enquiries").send({
       name: "Asha Kumar", phone: "+91 90000 11111", whatsapp: "+91 90000 11111", email: "asha@example.test",
@@ -106,7 +101,7 @@ describe("inventory and admin API", () => {
   });
 
   it("requires admin auth and stores a PDF binary retrievable through the vehicle file endpoint", async () => {
-    const vehicle = (await request(app).get("/api/machines?mode=sale").expect(200)).body.machines[0] as { id: string };
+    const vehicle = (await request(app).get("/api/vehicles?mode=sale").expect(200)).body.vehicles[0] as { id: string };
     const pdf = Buffer.from("%PDF-1.7\nDummy brochure\n%%EOF");
     await request(app).post(`/api/admin/vehicles/${vehicle.id}/files`).send({ files: [{ kind: "brochure", name: "spec.pdf", mimeType: "application/pdf", dataBase64: pdf.toString("base64") }] }).expect(401);
     const client = request.agent(app);
@@ -132,17 +127,17 @@ describe("inventory and admin API", () => {
   });
 
   it("updates vehicle details and image through the canonical admin endpoint", async () => {
-    const listing=(await request(app).get("/api/machines?mode=sale").expect(200)).body.machines[0] as {
-      id:string;registrationNumber:string;brand:string;name:string;category:string;description:string;specifications:Record<string,string>;
-      hours:number|null;status:string;salePrice:number|null;unitsAvailable:number;
+    const listing=(await request(app).get("/api/vehicles?mode=sale").expect(200)).body.vehicles[0] as {
+      id:string;registrationNumber:string;companyName:string;vehicleName:string;category:string;description:string;specifications:Record<string,string>;
+      operationalHours:number|null;status:string;price:number|null;unitsAvailable:number;condition:string;
     };
     const client=request.agent(app);
     await client.post("/api/admin/login").send({email:"admin@example.test",password:"correct-local-password"}).expect(200);
     const replacement=Buffer.from([137,80,78,71,13,10,26,10]);
     const updated=await client.put(`/api/admin/vehicles/${listing.id}?mode=sale`).send({registrationNumber:listing.registrationNumber,
-      companyName:listing.brand,vehicleName:listing.name,category:listing.category,description:listing.description,
-      specifications:listing.specifications,operationalHours:listing.hours,status:listing.status,rentPerHour:null,price:listing.salePrice,
-      unitsAvailable:listing.unitsAvailable,vehicleImagesBase64:[replacement.toString("base64")] }).expect(200);
+      companyName:listing.companyName,vehicleName:listing.vehicleName,category:listing.category,description:listing.description,
+      specifications:listing.specifications,operationalHours:listing.operationalHours,status:listing.status,rentPerHour:null,price:listing.price,
+      condition:listing.condition,unitsAvailable:listing.unitsAvailable,vehicleImagesBase64:[replacement.toString("base64")] }).expect(200);
     const photoUrl=updated.body.vehicle.photos[0] as string;
     await request(app).get(photoUrl).expect(200).expect("Content-Type","image/png").expect("Cross-Origin-Resource-Policy","cross-origin");
   });

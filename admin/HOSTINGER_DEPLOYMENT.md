@@ -15,7 +15,6 @@ Set these **build-time** variables in the Admin app settings. Vite embeds them i
 
 | Variable | Value |
 | --- | --- |
-| `VITE_COLOCATED_ADMIN` | `false` |
 | `VITE_API_URL` | `https://server.anikacranes.com` |
 
 The Admin panel uses a signed, expiring HttpOnly session cookie issued by the API. Both sites use HTTPS and are subdomains of the same domain; the Admin app sends credentialed requests to the API. The API's `ADMIN_ORIGIN` must exactly match `https://admin.anikacranes.com`.

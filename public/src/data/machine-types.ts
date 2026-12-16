@@ -1,12 +1,13 @@
-export type MachineCategory = "Cranes" | "Trailers" | "Trucks";
-export type MachineCondition = "new" | "used";
-export type MachineStatus = "available" | "maintenance" | "sold" | "archived";
-export type MachineMode = "rent" | "sale";
+import type { VehicleCondition, VehicleMode, VehicleStatus } from "../../../shared/api-contract";
+
+export type MachineCategory = string;
+export type MachineCondition = VehicleCondition;
+export type MachineStatus = VehicleStatus;
+export type MachineMode = VehicleMode;
 
 export type Machine = {
   id: string;
   registrationNumber: string | null;
-  modelId: string;
   brand: string;
   name: string;
   category: MachineCategory;
@@ -14,8 +15,6 @@ export type Machine = {
   specifications: Record<string, string>;
   photos: string[];
   brochureUrl?: string | null;
-  branch: string;
-  year: number;
   hours: number | null;
   condition: MachineCondition;
   status: MachineStatus;
@@ -45,7 +44,7 @@ export function filterMachines(
   return inventory.filter((machine) => {
     const matchesCategory = !options.category || options.category === "All" || machine.category === options.category;
     const matchesCondition = !options.condition || options.condition === "All" || machine.condition === options.condition;
-    const searchable = `${machine.name} ${machine.brand} ${machine.category} ${Object.values(machine.specifications).join(" ")} ${machine.branch}`.toLowerCase();
+    const searchable = `${machine.name} ${machine.brand} ${machine.category} ${Object.values(machine.specifications).join(" ")}`.toLowerCase();
     return matchesCategory && matchesCondition && searchable.includes(query);
   });
 }

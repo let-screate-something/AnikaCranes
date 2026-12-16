@@ -1,8 +1,19 @@
-export type MachineCategory = "Cranes" | "Trailers" | "Trucks";
-export type MachineCondition = "new" | "used";
-export type MachineStatus = "available" | "maintenance" | "sold" | "archived";
+import type {
+  EnquiryDto,
+  EnquiryInput as SharedEnquiryInput,
+  EnquiryStatus as SharedEnquiryStatus,
+  EnquiryType as SharedEnquiryType,
+  RentalHistoryDto,
+  RentalHistoryInput as SharedRentalHistoryInput,
+  SaleHistoryDto,
+  SaleHistoryInput as SharedSaleHistoryInput,
+  VehicleCondition,
+  VehicleMode,
+  VehicleStatus,
+} from "../../shared/api-contract.js";
 
-export type VehicleMode = "rent" | "sale";
+export type { EnquiryDto, RentalHistoryDto, SaleHistoryDto, VehicleCondition, VehicleMode, VehicleStatus } from "../../shared/api-contract.js";
+
 export type VehicleListing = {
   id: string;
   registrationNumber: string;
@@ -18,87 +29,20 @@ export type VehicleListing = {
   rentPerHour: number | null;
   price: number | null;
   unitsAvailable: number | null;
-  status: MachineStatus;
+  condition: VehicleCondition;
+  status: VehicleStatus;
   createdAt: string;
   updatedAt: string;
   mode: VehicleMode;
 };
 
-export type VehicleInput = Omit<VehicleListing, "id" | "createdAt" | "updatedAt" | "mode">;
+export type VehicleInput = Omit<VehicleListing, "id" | "createdAt" | "updatedAt" | "mode" | "condition"> & { condition?: VehicleCondition };
 
-export type Machine = {
-  id: string;
-  registrationNumber: string | null;
-  modelId: string;
-  brand: string;
-  name: string;
-  category: MachineCategory;
-  description: string;
-  specifications: Record<string, string>;
-  photos: string[];
-  branch: string;
-  year: number;
-  hours: number | null;
-  condition: MachineCondition;
-  status: MachineStatus;
-  rentPerDay: number | null;
-  salePrice: number | null;
-  forRent: boolean;
-  forSale: boolean;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type MachineInput = Omit<Machine, "id" | "modelId" | "createdAt" | "updatedAt" | "registrationNumber"> & { registrationNumber?: string | null };
-
-export type EnquiryStatus = "live" | "solved";
-export type EnquiryType = "normal" | "rental" | "buyer";
-export type Enquiry = {
-  id: string;
-  userId: string;
-  name: string;
-  phone: string;
-  whatsapp: string | null;
-  email: string | null;
-  vehicleId: string | null;
-  registrationNumber: string | null;
-  machineName: string | null;
-  type: EnquiryType;
-  location: string | null;
-  requestedDate: string | null;
-  details: string | null;
-  status: EnquiryStatus;
-  solvedAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type EnquiryInput = {
-  name: string;
-  phone: string;
-  whatsapp?: string;
-  email?: string;
-  vehicleId?: string;
-  type: EnquiryType;
-  location?: string;
-  requestedDate?: string;
-  details?: string;
-};
-
-export type RentalHistoryInput = {
-  vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string;
-  paidAmount?: number | null; startDate: string; endDate: string;
-};
-export type RentalHistory = {
-  id: string; vehicleId: string; registrationNumber: string; vehicleName: string | null;
-  customerName: string; phone: string; paidAmount: number | null;
-  startDate: string; endDate: string; createdAt: string;
-};
-export type SaleHistoryInput = {
-  vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string;
-  finalPrice: number; soldDate: string;
-};
-export type SaleHistory = {
-  id: string; vehicleId: string; registrationNumber: string; companyName: string; vehicleName: string | null;
-  customerName: string; phone: string; finalPrice: number; soldDate: string; createdAt: string;
-};
+export type Enquiry = EnquiryDto;
+export type EnquiryType = SharedEnquiryType;
+export type EnquiryStatus = SharedEnquiryStatus;
+export type EnquiryInput = SharedEnquiryInput;
+export type RentalHistoryInput = SharedRentalHistoryInput;
+export type RentalHistory = RentalHistoryDto;
+export type SaleHistoryInput = SharedSaleHistoryInput;
+export type SaleHistory = SaleHistoryDto;
