@@ -6,7 +6,7 @@ Deploy the backend workspace as a Node.js web app at `https://server.anikacranes
 
 - Repository: the new Anika monorepo
 - Root directory: `backend`
-- Build command: `npm run build:backend`
+- Build command: `npm run build`
 - Output directory: `dist`
 - Entry file: `dist/backend/src/server.js`
 - Framework: Other (the API starts from the compiled Node.js entry file)
