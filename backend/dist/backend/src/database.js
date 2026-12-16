@@ -1,0 +1,423 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.initializeDatabase = initializeDatabase;
+exports.fillVehicleImageDefaults = fillVehicleImageDefaults;
+exports.migrateLegacyInventory = migrateLegacyInventory;
+exports.listVehicleListings = listVehicleListings;
+exports.getVehicleListing = getVehicleListing;
+exports.createVehicleListing = createVehicleListing;
+exports.updateVehicleListing = updateVehicleListing;
+exports.deleteLinkedVehicleListings = deleteLinkedVehicleListings;
+exports.listRentalHistory = listRentalHistory;
+exports.createRentalHistory = createRentalHistory;
+exports.listSaleHistory = listSaleHistory;
+exports.createSaleHistory = createSaleHistory;
+exports.seedDatabase = seedDatabase;
+exports.createCanonicalEnquiry = createCanonicalEnquiry;
+exports.listCanonicalEnquiries = listCanonicalEnquiries;
+exports.updateCanonicalEnquiryStatus = updateCanonicalEnquiryStatus;
+const node_crypto_1 = require("node:crypto");
+const iso = (value) => value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+const json = (value) => typeof value === "string" ? JSON.parse(value) : value;
+async function transaction(db, action) {
+    const client = await db.connect();
+    try {
+        await client.query("BEGIN");
+        const result = await action(client);
+        await client.query("COMMIT");
+        return result;
+    }
+    catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+    }
+    finally {
+        client.release();
+    }
+}
+async function initializeDatabase(db) {
+    await db.query(`
+    CREATE TABLE IF NOT EXISTS rental_vehicles (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), registration_number TEXT NOT NULL UNIQUE,
+      company_name TEXT NOT NULL, vehicle_name TEXT, category TEXT,
+      specifications JSONB NOT NULL DEFAULT '{}'::jsonb, vehicle_images BYTEA[] NOT NULL DEFAULT '{}',
+      brochure_pdf BYTEA, brochure_filename TEXT, operational_hours INT,
+      description TEXT NOT NULL DEFAULT '', rent_per_hour NUMERIC(14,2),
+      condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used')),
+      status TEXT NOT NULL DEFAULT 'available', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS sale_vehicles (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), registration_number TEXT NOT NULL UNIQUE,
+      company_name TEXT NOT NULL, vehicle_name TEXT, category TEXT,
+      specifications JSONB NOT NULL DEFAULT '{}'::jsonb, vehicle_images BYTEA[] NOT NULL DEFAULT '{}',
+      brochure_pdf BYTEA, brochure_filename TEXT, operational_hours BIGINT,
+      description TEXT NOT NULL DEFAULT '', price NUMERIC(14,2),
+      units_available INTEGER NOT NULL DEFAULT 1 CHECK (units_available >= 0),
+      condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used')),
+      status TEXT NOT NULL DEFAULT 'available', created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS users (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), name TEXT NOT NULL, phone_number TEXT NOT NULL UNIQUE, whatsapp_number TEXT,
+      email TEXT, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS rented_history (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id UUID NOT NULL REFERENCES rental_vehicles(id),
+      registration_number TEXT NOT NULL, user_id UUID NOT NULL REFERENCES users(id), paid_amount NUMERIC(14,2),
+      start_date DATE NOT NULL, end_date DATE NOT NULL CHECK (end_date >= start_date),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS sale_history (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), vehicle_id UUID NOT NULL REFERENCES sale_vehicles(id),
+      registration_number TEXT NOT NULL, company_name TEXT NOT NULL, specifications JSONB NOT NULL DEFAULT '{}'::jsonb,
+      vehicle_images BYTEA[] NOT NULL DEFAULT '{}', brochure_pdf BYTEA, description TEXT NOT NULL DEFAULT '',
+      user_id UUID NOT NULL REFERENCES users(id), final_price NUMERIC(14,2) NOT NULL, sold_date DATE NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE TABLE IF NOT EXISTS enquiries (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id UUID NOT NULL REFERENCES users(id),
+      rental_vehicle_id UUID REFERENCES rental_vehicles(id) ON DELETE SET NULL,
+      sale_vehicle_id UUID REFERENCES sale_vehicles(id) ON DELETE SET NULL, registration_number TEXT,
+      enquiry_type TEXT NOT NULL CHECK (enquiry_type IN ('normal','rental','buyer')), location TEXT, requested_date DATE,
+      details TEXT, status TEXT NOT NULL DEFAULT 'live' CHECK (status IN ('live','solved')),
+      created_at TIMESTAMPTZ NOT NULL, solved_at TIMESTAMPTZ, updated_at TIMESTAMPTZ NOT NULL
+      ,CHECK (rental_vehicle_id IS NULL OR sale_vehicle_id IS NULL)
+    );
+    CREATE INDEX IF NOT EXISTS idx_enquiries_created ON enquiries(created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_enquiries_status ON enquiries(status, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_rental_vehicles_status ON rental_vehicles(status);
+    CREATE INDEX IF NOT EXISTS idx_sale_vehicles_status ON sale_vehicles(status);
+  `);
+    await db.query(`
+    ALTER TABLE rental_vehicles ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used'));
+    ALTER TABLE sale_vehicles ADD COLUMN IF NOT EXISTS condition TEXT NOT NULL DEFAULT 'used' CHECK (condition IN ('new','used'));
+  `);
+}
+/** Fill empty photo arrays or replace the exact previous bundled placeholder, preserving uploaded photos. */
+async function fillVehicleImageDefaults(db, defaultImage, previousDefaultImage) {
+    return transaction(db, async (client) => {
+        const updateDefaults = async (table) => {
+            const records = await client.query(`SELECT id FROM ${table} WHERE vehicle_images = '{}'::bytea[] OR ($1::bytea IS NOT NULL AND vehicle_images = ARRAY[$1::bytea]::bytea[])`, [previousDefaultImage ?? null]);
+            let updated = 0;
+            for (const record of records.rows) {
+                await client.query(`UPDATE ${table} SET vehicle_images=ARRAY[decode($1,'hex')] WHERE id=$2`, [defaultImage.toString("hex"), record.id]);
+                updated++;
+            }
+            return updated;
+        };
+        const rentals = await updateDefaults("rental_vehicles");
+        const sales = await updateDefaults("sale_vehicles");
+        return { rentals, sales };
+    });
+}
+/** Copy legacy listings forward without deleting or modifying their source rows. */
+async function migrateLegacyInventory(db) {
+    const legacy = await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name='machine_units'");
+    if (!legacy.rowCount)
+        return { rentals: 0, sales: 0 };
+    return transaction(db, async (client) => {
+        const rentals = await client.query(`
+      INSERT INTO rental_vehicles
+        (id,registration_number,company_name,vehicle_name,category,specifications,operational_hours,description,
+         rent_per_hour,status,created_at,updated_at)
+      SELECT u.id::uuid, COALESCE(u.registration_number,'LEGACY-' || u.id),
+        m.brand,m.name,m.category,m.specifications_json,u.hours,m.description,NULL,u.status,u.created_at,u.updated_at
+      FROM machine_units u JOIN machine_models m ON m.id=u.model_id
+      WHERE u.for_rent=true
+      ON CONFLICT (id) DO NOTHING`);
+        const sales = await client.query(`
+      INSERT INTO sale_vehicles
+        (id,registration_number,company_name,vehicle_name,category,specifications,operational_hours,description,
+         price,units_available,status,created_at,updated_at)
+      SELECT u.id::uuid, COALESCE(u.registration_number,'LEGACY-' || u.id),
+        m.brand,m.name,m.category,m.specifications_json,u.hours,m.description,u.sale_price,1,u.status,u.created_at,u.updated_at
+      FROM machine_units u JOIN machine_models m ON m.id=u.model_id
+      WHERE u.for_sale=true
+      ON CONFLICT (id) DO NOTHING`);
+        return { rentals: rentals.rowCount ?? 0, sales: sales.rowCount ?? 0 };
+    });
+}
+function fromVehicleRow(row, mode) {
+    return { id: row.id, registrationNumber: row.registration_number, companyName: row.company_name, vehicleName: row.vehicle_name,
+        category: row.category, specifications: json(row.specifications), vehicleImages: row.vehicle_images ?? [], brochurePdf: row.brochure_pdf,
+        brochureFilename: row.brochure_filename, operationalHours: row.operational_hours, description: row.description,
+        rentPerHour: row.rent_per_hour, price: row.price, unitsAvailable: row.units_available, condition: row.condition, status: row.status,
+        createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), mode };
+}
+async function listVehicleListings(db, options = {}) {
+    const modes = options.mode ? [options.mode] : ["rent", "sale"];
+    const listings = [];
+    for (const mode of modes) {
+        const table = mode === "rent" ? "rental_vehicles" : "sale_vehicles";
+        const conditions = [];
+        const values = [];
+        if (!options.includeUnavailable)
+            conditions.push("status='available'");
+        if (options.category) {
+            values.push(options.category);
+            conditions.push(`category=$${values.length}`);
+        }
+        if (options.search?.trim()) {
+            values.push(`%${options.search.trim()}%`);
+            conditions.push(`(registration_number ILIKE $${values.length} OR company_name ILIKE $${values.length} OR vehicle_name ILIKE $${values.length} OR category ILIKE $${values.length})`);
+        }
+        const where = conditions.length ? ` WHERE ${conditions.join(" AND ")}` : "";
+        const rows = await db.query(`SELECT *,${mode === "rent" ? "NULL::integer" : "units_available"} AS units_available FROM ${table}${where} ORDER BY created_at DESC, registration_number`, values);
+        listings.push(...rows.rows.map((row) => fromVehicleRow(row, mode)));
+    }
+    return listings;
+}
+async function getVehicleListing(db, id, mode) {
+    const modes = mode ? [mode] : ["rent", "sale"];
+    for (const currentMode of modes) {
+        const table = currentMode === "rent" ? "rental_vehicles" : "sale_vehicles";
+        const result = await db.query(`SELECT *,${currentMode === "rent" ? "NULL::integer" : "units_available"} AS units_available FROM ${table} WHERE id=$1`, [id]);
+        if (result.rows[0])
+            return fromVehicleRow(result.rows[0], currentMode);
+    }
+    return undefined;
+}
+async function createVehicleListing(db, mode, input) {
+    const id = (0, node_crypto_1.randomUUID)();
+    const images = input.vehicleImages ?? [];
+    const imagesSql = images.length ? `ARRAY[${images.map((_, i) => `decode($${7 + i},'hex')`).join(",")}]` : `'{}'::bytea[]`;
+    const values = [id, input.registrationNumber, input.companyName, input.vehicleName, input.category, JSON.stringify(input.specifications), ...images.map((image) => image.toString("hex"))];
+    const next = values.length + 1;
+    values.push(input.brochurePdf ?? null, input.brochureFilename ?? null, input.operationalHours, input.description);
+    if (mode === "rent") {
+        values.push(input.rentPerHour, input.status, input.condition ?? "used");
+        await db.query(`INSERT INTO rental_vehicles(id,registration_number,company_name,vehicle_name,category,specifications,vehicle_images,brochure_pdf,brochure_filename,operational_hours,description,rent_per_hour,status,condition)
+      VALUES($1,$2,$3,$4,$5,$6::jsonb,${imagesSql},$${next},$${next + 1},$${next + 2},$${next + 3},$${next + 4},$${next + 5},$${next + 6})`, values);
+    }
+    else {
+        values.push(input.price, input.unitsAvailable, input.status, input.condition ?? "used");
+        await db.query(`INSERT INTO sale_vehicles(id,registration_number,company_name,vehicle_name,category,specifications,vehicle_images,brochure_pdf,brochure_filename,operational_hours,description,price,units_available,status,condition)
+      VALUES($1,$2,$3,$4,$5,$6::jsonb,${imagesSql},$${next},$${next + 1},$${next + 2},$${next + 3},$${next + 4},$${next + 5},$${next + 6},$${next + 7})`, values);
+    }
+    return (await getVehicleListing(db, id, mode));
+}
+async function updateVehicleListing(db, id, mode, input) {
+    const table = mode === "rent" ? "rental_vehicles" : "sale_vehicles";
+    const values = [input.registrationNumber, input.companyName, input.vehicleName, input.category, JSON.stringify(input.specifications)];
+    const sets = ["registration_number=$1", "company_name=$2", "vehicle_name=$3", "category=$4", "specifications=$5::jsonb"];
+    const images = input.vehicleImages ?? [];
+    if (images.length) {
+        const slots = images.map((image) => { values.push(image.toString("hex")); return `decode($${values.length},'hex')`; });
+        sets.push(`vehicle_images=ARRAY[${slots.join(",")}]`);
+    }
+    if (input.brochurePdf) {
+        values.push(input.brochurePdf);
+        sets.push(`brochure_pdf=$${values.length}`);
+    }
+    if (input.brochureFilename) {
+        values.push(input.brochureFilename);
+        sets.push(`brochure_filename=$${values.length}`);
+    }
+    values.push(input.operationalHours);
+    sets.push(`operational_hours=$${values.length}`);
+    values.push(input.description);
+    sets.push(`description=$${values.length}`);
+    values.push(input.condition ?? "used");
+    sets.push(`condition=$${values.length}`);
+    if (mode === "rent") {
+        values.push(input.rentPerHour);
+        sets.push(`rent_per_hour=$${values.length}`);
+    }
+    else {
+        values.push(input.price);
+        sets.push(`price=$${values.length}`);
+        values.push(input.unitsAvailable);
+        sets.push(`units_available=$${values.length}`);
+    }
+    values.push(input.status);
+    sets.push(`status=$${values.length}`);
+    values.push(id);
+    const result = await db.query(`UPDATE ${table} SET ${sets.join(",")},updated_at=NOW() WHERE id=$${values.length} RETURNING id`, values);
+    return result.rowCount ? getVehicleListing(db, id, mode) : undefined;
+}
+async function deleteLinkedVehicleListings(db, id) {
+    return transaction(db, async (client) => {
+        const selected = await client.query("SELECT registration_number FROM rental_vehicles WHERE id=$1 UNION ALL SELECT registration_number FROM sale_vehicles WHERE id=$1", [id]);
+        const registration = selected.rows[0]?.registration_number;
+        if (!registration)
+            return "not_found";
+        const rentals = await client.query("SELECT id FROM rental_vehicles WHERE registration_number=$1", [registration]);
+        const sales = await client.query("SELECT id FROM sale_vehicles WHERE registration_number=$1", [registration]);
+        for (const vehicle of rentals.rows) {
+            const history = await client.query("SELECT COUNT(*)::text AS count FROM rented_history WHERE vehicle_id=$1", [vehicle.id]);
+            if (Number(history.rows[0]?.count ?? 0) > 0)
+                return "has_history";
+        }
+        for (const vehicle of sales.rows) {
+            const history = await client.query("SELECT COUNT(*)::text AS count FROM sale_history WHERE vehicle_id=$1", [vehicle.id]);
+            if (Number(history.rows[0]?.count ?? 0) > 0)
+                return "has_history";
+        }
+        if (rentals.rows.length)
+            await client.query("DELETE FROM rental_vehicles WHERE registration_number=$1", [registration]);
+        if (sales.rows.length)
+            await client.query("DELETE FROM sale_vehicles WHERE registration_number=$1", [registration]);
+        return "deleted";
+    });
+}
+function dateOnly(value) {
+    return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+}
+async function upsertHistoryCustomer(client, input) {
+    const phone = input.phone.replace(/[\s()-]/g, "");
+    const result = await client.query(`INSERT INTO users(id,name,phone_number,whatsapp_number,email,created_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,NOW(),NOW()) ON CONFLICT(phone_number) DO UPDATE SET name=EXCLUDED.name,
+    whatsapp_number=COALESCE(EXCLUDED.whatsapp_number,users.whatsapp_number),email=COALESCE(EXCLUDED.email,users.email),updated_at=NOW() RETURNING id`, [(0, node_crypto_1.randomUUID)(), input.name, phone, input.whatsapp || null, input.email || null]);
+    return result.rows[0].id;
+}
+function fromRentalHistory(row) {
+    return { id: row.id, vehicleId: row.vehicle_id, registrationNumber: row.registration_number, vehicleName: row.vehicle_name,
+        customerName: row.customer_name, phone: row.phone_number, paidAmount: row.paid_amount === null ? null : Number(row.paid_amount),
+        startDate: dateOnly(row.start_date), endDate: dateOnly(row.end_date), createdAt: iso(row.created_at) };
+}
+const rentalHistorySelect = `SELECT h.id,h.vehicle_id,h.registration_number,v.vehicle_name,u.name AS customer_name,u.phone_number,
+  h.paid_amount,h.start_date,h.end_date,h.created_at FROM rented_history h JOIN users u ON u.id=h.user_id
+  LEFT JOIN rental_vehicles v ON v.id=h.vehicle_id`;
+async function listRentalHistory(db) {
+    const result = await db.query(`${rentalHistorySelect} ORDER BY h.start_date DESC,h.created_at DESC`);
+    return result.rows.map(fromRentalHistory);
+}
+async function createRentalHistory(db, input) {
+    const id = (0, node_crypto_1.randomUUID)();
+    await transaction(db, async (client) => {
+        const vehicle = await client.query("SELECT id,registration_number FROM rental_vehicles WHERE id=$1 FOR UPDATE", [input.vehicleId]);
+        if (!vehicle.rowCount)
+            return;
+        const userId = await upsertHistoryCustomer(client, input);
+        await client.query("INSERT INTO rented_history(id,vehicle_id,registration_number,user_id,paid_amount,start_date,end_date) VALUES($1,$2,$3,$4,$5,$6,$7)", [id, input.vehicleId, vehicle.rows[0].registration_number, userId, input.paidAmount ?? null, input.startDate, input.endDate]);
+    });
+    const result = await db.query(`${rentalHistorySelect} WHERE h.id=$1`, [id]);
+    return result.rows[0] ? fromRentalHistory(result.rows[0]) : undefined;
+}
+function fromSaleHistory(row) {
+    return { id: row.id, vehicleId: row.vehicle_id, registrationNumber: row.registration_number, companyName: row.company_name,
+        vehicleName: row.vehicle_name, customerName: row.customer_name, phone: row.phone_number, finalPrice: Number(row.final_price),
+        soldDate: dateOnly(row.sold_date), createdAt: iso(row.created_at) };
+}
+const saleHistorySelect = `SELECT h.id,h.vehicle_id,h.registration_number,h.company_name,v.vehicle_name,u.name AS customer_name,
+  u.phone_number,h.final_price,h.sold_date,h.created_at FROM sale_history h JOIN users u ON u.id=h.user_id
+  LEFT JOIN sale_vehicles v ON v.id=h.vehicle_id`;
+async function listSaleHistory(db) {
+    const result = await db.query(`${saleHistorySelect} ORDER BY h.sold_date DESC,h.created_at DESC`);
+    return result.rows.map(fromSaleHistory);
+}
+async function createSaleHistory(db, input) {
+    const id = (0, node_crypto_1.randomUUID)();
+    const outcome = await transaction(db, async (client) => {
+        const selected = await client.query("SELECT id,registration_number,company_name,specifications,vehicle_images,brochure_pdf,description,units_available,status FROM sale_vehicles WHERE id=$1 FOR UPDATE", [input.vehicleId]);
+        const vehicle = selected.rows[0];
+        if (!vehicle)
+            return "not_found";
+        if (vehicle.units_available < 1 || vehicle.status !== "available")
+            return "out_of_stock";
+        const userId = await upsertHistoryCustomer(client, input);
+        const images = vehicle.vehicle_images ?? [];
+        const imagesSql = images.length ? `ARRAY[${images.map((_, index) => `decode($${index + 2},'hex')`).join(",")}]` : "'{}'::bytea[]";
+        const imageValues = images.map((image) => image.toString("hex"));
+        const vehicleParam = imageValues.length + 2;
+        await client.query(`INSERT INTO sale_history(id,vehicle_id,registration_number,company_name,specifications,vehicle_images,brochure_pdf,description,user_id,final_price,sold_date)
+      VALUES($1,$${vehicleParam},$${vehicleParam + 1},$${vehicleParam + 2},$${vehicleParam + 3}::jsonb,${imagesSql},$${vehicleParam + 4},$${vehicleParam + 5},$${vehicleParam + 6},$${vehicleParam + 7},$${vehicleParam + 8})`, [id, ...imageValues, input.vehicleId, vehicle.registration_number, vehicle.company_name, JSON.stringify(json(vehicle.specifications)), vehicle.brochure_pdf,
+            vehicle.description, userId, input.finalPrice, input.soldDate]);
+        const remaining = vehicle.units_available - 1;
+        await client.query("UPDATE sale_vehicles SET units_available=$1,status=$2,updated_at=NOW() WHERE id=$3", [remaining, remaining === 0 ? "sold" : vehicle.status, input.vehicleId]);
+        return remaining;
+    });
+    if (outcome === "not_found" || outcome === "out_of_stock")
+        return outcome;
+    const result = await db.query(`${saleHistorySelect} WHERE h.id=$1`, [id]);
+    return result.rows[0] ? { history: fromSaleHistory(result.rows[0]), remainingUnits: outcome } : "not_found";
+}
+const sampleInventory = [
+    { brand: "Sample fleet", name: "30T Telescopic Boom Crane", category: "Cranes", description: "Illustrative sample crane for general lifting and equipment placement.", specifications: { capacity: "30 tonnes", boom: "33 m" }, hours: 3200, condition: "used", status: "available", rentPerDay: 24000, salePrice: null, forRent: true, forSale: false },
+    { brand: "Sample fleet", name: "50T All-Terrain Mobile Crane", category: "Cranes", description: "Illustrative all-terrain rental listing for construction and industrial work.", specifications: { capacity: "50 tonnes", boom: "44 m" }, hours: 2800, condition: "used", status: "available", rentPerDay: 32000, salePrice: null, forRent: true, forSale: false },
+    { brand: "Sample fleet", name: "100T All-Terrain Mobile Crane", category: "Cranes", description: "Illustrative high-capacity mobile crane rental listing.", specifications: { capacity: "100 tonnes", boom: "60 m" }, hours: 4300, condition: "used", status: "available", rentPerDay: 58000, salePrice: null, forRent: true, forSale: false },
+    { brand: "Sample fleet", name: "250T Lattice Boom Crawler Crane", category: "Cranes", description: "Illustrative crawler crane rental listing for heavy infrastructure work.", specifications: { capacity: "250 tonnes", boom: "84 m" }, hours: 5100, condition: "used", status: "available", rentPerDay: 110000, salePrice: null, forRent: true, forSale: false },
+    { brand: "Sample fleet", name: "40T Low-Bed Transport Trailer", category: "Trailers", description: "Illustrative trailer listing for moving heavy machinery between sites.", specifications: { payload: "40 tonnes" }, hours: 1200, condition: "used", status: "available", rentPerDay: 18000, salePrice: null, forRent: true, forSale: false },
+    { brand: "Sample dealership", name: "50T All-Terrain Mobile Crane", category: "Cranes", description: "Illustrative new dealership listing.", specifications: { capacity: "50 tonnes", boom: "44 m" }, hours: 0, condition: "new", status: "available", rentPerDay: null, salePrice: 12000000, forRent: false, forSale: true },
+    { brand: "Sample dealership", name: "100T All-Terrain Mobile Crane", category: "Cranes", description: "Illustrative used dealership listing. Verify service history and availability.", specifications: { capacity: "100 tonnes", boom: "60 m" }, hours: 4900, condition: "used", status: "available", rentPerDay: null, salePrice: 24000000, forRent: false, forSale: true },
+    { brand: "Sample dealership", name: "250T Lattice Boom Crawler Crane", category: "Cranes", description: "Illustrative used crawler crane listing; sale price available on request.", specifications: { capacity: "250 tonnes", boom: "84 m" }, hours: 6300, condition: "used", status: "available", rentPerDay: null, salePrice: null, forRent: false, forSale: true },
+    { brand: "Sample dealership", name: "16T Heavy Duty Tipper Truck", category: "Trucks", description: "Illustrative used transport vehicle listing.", specifications: { payload: "16 tonnes" }, hours: 2200, condition: "used", status: "available", rentPerDay: null, salePrice: 3800000, forRent: false, forSale: true },
+    { brand: "Sample dealership", name: "40T Low-Bed Transport Trailer", category: "Trailers", description: "Illustrative new trailer listing for heavy equipment transport.", specifications: { payload: "40 tonnes" }, hours: 0, condition: "new", status: "available", rentPerDay: null, salePrice: 5200000, forRent: false, forSale: true },
+];
+async function seedDatabase(db) {
+    const rentals = await db.query("SELECT COUNT(*)::text AS count FROM rental_vehicles");
+    if (Number(rentals.rows[0].count) === 0) {
+        let index = 0;
+        for (const sample of sampleInventory.filter((item) => item.forRent)) {
+            index++;
+            await createVehicleListing(db, "rent", { registrationNumber: `DUMMY-RENT-${String(index).padStart(2, "0")}`,
+                companyName: sample.brand, vehicleName: sample.name, category: sample.category, specifications: sample.specifications,
+                operationalHours: sample.hours, description: sample.description, rentPerHour: sample.rentPerDay ? Math.round(sample.rentPerDay / 8) : null,
+                price: null, unitsAvailable: null, status: sample.status, condition: sample.condition, vehicleImages: [], brochurePdf: null, brochureFilename: null });
+        }
+    }
+    const sales = await db.query("SELECT COUNT(*)::text AS count FROM sale_vehicles");
+    if (Number(sales.rows[0].count) === 0) {
+        let index = 0;
+        for (const sample of sampleInventory.filter((item) => item.forSale)) {
+            index++;
+            await createVehicleListing(db, "sale", { registrationNumber: `DUMMY-SALE-${String(index).padStart(2, "0")}`,
+                companyName: sample.brand, vehicleName: sample.name, category: sample.category, specifications: sample.specifications,
+                operationalHours: sample.hours, description: sample.description, rentPerHour: null, price: sample.salePrice,
+                unitsAvailable: 1, status: sample.status, condition: sample.condition, vehicleImages: [], brochurePdf: null, brochureFilename: null });
+        }
+    }
+}
+function fromEnquiryRow(r) {
+    return { id: r.id, userId: r.user_id, name: r.name, phone: r.phone_number,
+        whatsapp: r.whatsapp_number, email: r.email, vehicleId: r.vehicle_id, registrationNumber: r.registration_number, machineName: r.machine_name,
+        type: r.type, location: r.location, requestedDate: r.requested_date instanceof Date ? r.requested_date.toISOString().slice(0, 10) : r.requested_date, details: r.details, status: r.status, createdAt: iso(r.created_at),
+        solvedAt: r.solved_at ? iso(r.solved_at) : null, updatedAt: iso(r.updated_at) };
+}
+/** Canonical customer enquiry flow backed only by the approved six-table design. */
+const canonicalEnquirySelect = `SELECT e.id,e.user_id,u.name,u.phone_number,u.whatsapp_number,u.email,
+  COALESCE(e.rental_vehicle_id,e.sale_vehicle_id)::text AS vehicle_id,e.registration_number,
+  COALESCE(rv.vehicle_name,sv.vehicle_name) AS machine_name,e.enquiry_type AS type,e.location,
+  e.requested_date AS requested_date,e.details,e.status,e.created_at,e.solved_at,e.updated_at
+  FROM enquiries e JOIN users u ON u.id=e.user_id
+  LEFT JOIN rental_vehicles rv ON rv.id=e.rental_vehicle_id LEFT JOIN sale_vehicles sv ON sv.id=e.sale_vehicle_id`;
+async function createCanonicalEnquiry(db, input) {
+    const phone = input.phone.replace(/[\s()-]/g, ""), now = new Date(), enquiryId = (0, node_crypto_1.randomUUID)();
+    await transaction(db, async (client) => {
+        const user = await client.query(`INSERT INTO users(id,name,phone_number,whatsapp_number,email,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$6) ON CONFLICT(phone_number) DO UPDATE SET name=EXCLUDED.name,
+      whatsapp_number=COALESCE(EXCLUDED.whatsapp_number,users.whatsapp_number),email=COALESCE(EXCLUDED.email,users.email),updated_at=EXCLUDED.updated_at RETURNING id`, [(0, node_crypto_1.randomUUID)(), input.name, phone, input.whatsapp || null, input.email || null, now]);
+        let rentalId = null, saleId = null, registration = null;
+        if (input.vehicleId) {
+            const rental = await client.query("SELECT registration_number FROM rental_vehicles WHERE id=$1", [input.vehicleId]);
+            if (rental.rowCount) {
+                rentalId = input.vehicleId;
+                registration = rental.rows[0].registration_number;
+            }
+            else {
+                const sale = await client.query("SELECT registration_number FROM sale_vehicles WHERE id=$1", [input.vehicleId]);
+                if (!sale.rowCount)
+                    throw new Error("The selected machine could not be found.");
+                saleId = input.vehicleId;
+                registration = sale.rows[0].registration_number;
+            }
+        }
+        await client.query(`INSERT INTO enquiries(id,user_id,rental_vehicle_id,sale_vehicle_id,registration_number,enquiry_type,location,requested_date,details,status,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'live',$10,$10)`, [enquiryId, user.rows[0].id, rentalId, saleId, registration, input.type, input.location || null, input.requestedDate || null, input.details || null, now]);
+    });
+    const result = await db.query(`${canonicalEnquirySelect} WHERE e.id=$1`, [enquiryId]);
+    return fromEnquiryRow(result.rows[0]);
+}
+async function listCanonicalEnquiries(db) {
+    const result = await db.query(`${canonicalEnquirySelect} ORDER BY e.created_at DESC`);
+    return result.rows.map(fromEnquiryRow);
+}
+async function updateCanonicalEnquiryStatus(db, id, status) {
+    const now = new Date();
+    const result = await db.query("UPDATE enquiries SET status=$1,solved_at=$2,updated_at=$3 WHERE id=$4 RETURNING id", [status, status === "solved" ? now : null, now, id]);
+    if (!result.rowCount)
+        return undefined;
+    const row = await db.query(`${canonicalEnquirySelect} WHERE e.id=$1`, [id]);
+    return row.rows[0] ? fromEnquiryRow(row.rows[0]) : undefined;
+}
