@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import type { Enquiry, EnquiryInput, EnquiryStatus, MachineInput, VehicleInput, VehicleListing, VehicleMode } from "./types.js";
+import type { Enquiry, EnquiryInput, EnquiryStatus, MachineInput, RentalHistory, RentalHistoryInput, SaleHistory, SaleHistoryInput, VehicleInput, VehicleListing, VehicleMode } from "./types.js";
 
 type Queryable = Pick<Pool, "query">;
 
@@ -68,19 +68,25 @@ export async function initializeDatabase(db: Pool): Promise<void> {
   `);
 }
 
-/** Fill empty photo arrays with the bundled logo while preserving any uploaded photos. */
-export async function fillVehicleImageDefaults(db: Pool, defaultImage: Buffer): Promise<{ rentals: number; sales: number }> {
-  const imageHex = defaultImage.toString("hex");
+/** Fill empty photo arrays or replace the exact previous bundled placeholder, preserving uploaded photos. */
+export async function fillVehicleImageDefaults(db: Pool, defaultImage: Buffer, previousDefaultImage?: Buffer): Promise<{ rentals: number; sales: number }> {
   return transaction(db, async (client) => {
-    const rentals = await client.query(
-      "UPDATE rental_vehicles SET vehicle_images=ARRAY[decode($1,'hex')] WHERE vehicle_images='{}'::bytea[]",
-      [imageHex],
-    );
-    const sales = await client.query(
-      "UPDATE sale_vehicles SET vehicle_images=ARRAY[decode($1,'hex')] WHERE vehicle_images='{}'::bytea[]",
-      [imageHex],
-    );
-    return { rentals: rentals.rowCount ?? 0, sales: sales.rowCount ?? 0 };
+    const updateDefaults = async (table: "rental_vehicles" | "sale_vehicles") => {
+      const records = await client.query<{ id: string; vehicle_images: Buffer[] | null }>(`SELECT id,vehicle_images FROM ${table}`);
+      let updated = 0;
+      for (const record of records.rows) {
+        const images = record.vehicle_images ?? [];
+        const empty = images.length === 0;
+        const previousPlaceholder = Boolean(previousDefaultImage && images.length === 1 && images[0]?.equals(previousDefaultImage));
+        if (!empty && !previousPlaceholder) continue;
+        await client.query(`UPDATE ${table} SET vehicle_images=ARRAY[decode($1,'hex')] WHERE id=$2`, [defaultImage.toString("hex"), record.id]);
+        updated++;
+      }
+      return updated;
+    };
+    const rentals = await updateDefaults("rental_vehicles");
+    const sales = await updateDefaults("sale_vehicles");
+    return { rentals, sales };
   });
 }
 
@@ -203,6 +209,98 @@ export async function deleteLinkedVehicleListings(db:Pool,id:string):Promise<"de
     if(sales.rows.length)await client.query("DELETE FROM sale_vehicles WHERE registration_number=$1",[registration]);
     return "deleted";
   });
+}
+
+function dateOnly(value: Date | string): string {
+  return value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10);
+}
+
+async function upsertHistoryCustomer(client: PoolClient, input: { name: string; phone: string; whatsapp?: string; email?: string }): Promise<string> {
+  const phone = input.phone.replace(/[\s()-]/g, "");
+  const result = await client.query<{ id: string }>(`INSERT INTO users(id,name,phone_number,whatsapp_number,email,created_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,NOW(),NOW()) ON CONFLICT(phone_number) DO UPDATE SET name=EXCLUDED.name,
+    whatsapp_number=COALESCE(EXCLUDED.whatsapp_number,users.whatsapp_number),email=COALESCE(EXCLUDED.email,users.email),updated_at=NOW() RETURNING id`,
+    [randomUUID(), input.name, phone, input.whatsapp || null, input.email || null]);
+  return result.rows[0].id;
+}
+
+type RentalHistoryRow = {
+  id:string;vehicle_id:string;registration_number:string;vehicle_name:string|null;customer_name:string;phone_number:string;
+  paid_amount:number|string|null;start_date:Date|string;end_date:Date|string;created_at:Date|string;
+};
+function fromRentalHistory(row: RentalHistoryRow): RentalHistory {
+  return { id:row.id,vehicleId:row.vehicle_id,registrationNumber:row.registration_number,vehicleName:row.vehicle_name,
+    customerName:row.customer_name,phone:row.phone_number,paidAmount:row.paid_amount===null?null:Number(row.paid_amount),
+    startDate:dateOnly(row.start_date),endDate:dateOnly(row.end_date),createdAt:iso(row.created_at) };
+}
+
+const rentalHistorySelect = `SELECT h.id,h.vehicle_id,h.registration_number,v.vehicle_name,u.name AS customer_name,u.phone_number,
+  h.paid_amount,h.start_date,h.end_date,h.created_at FROM rented_history h JOIN users u ON u.id=h.user_id
+  LEFT JOIN rental_vehicles v ON v.id=h.vehicle_id`;
+
+export async function listRentalHistory(db:Queryable):Promise<RentalHistory[]> {
+  const result=await db.query<RentalHistoryRow>(`${rentalHistorySelect} ORDER BY h.start_date DESC,h.created_at DESC`);
+  return result.rows.map(fromRentalHistory);
+}
+
+export async function createRentalHistory(db:Pool,input:RentalHistoryInput):Promise<RentalHistory|undefined> {
+  const id=randomUUID();
+  await transaction(db,async(client)=>{
+    const vehicle=await client.query<{id:string;registration_number:string}>("SELECT id,registration_number FROM rental_vehicles WHERE id=$1 FOR UPDATE",[input.vehicleId]);
+    if(!vehicle.rowCount)return;
+    const userId=await upsertHistoryCustomer(client,input);
+    await client.query("INSERT INTO rented_history(id,vehicle_id,registration_number,user_id,paid_amount,start_date,end_date) VALUES($1,$2,$3,$4,$5,$6,$7)",
+      [id,input.vehicleId,vehicle.rows[0].registration_number,userId,input.paidAmount??null,input.startDate,input.endDate]);
+  });
+  const result=await db.query<RentalHistoryRow>(`${rentalHistorySelect} WHERE h.id=$1`,[id]);
+  return result.rows[0]?fromRentalHistory(result.rows[0]):undefined;
+}
+
+type SaleHistoryRow = {
+  id:string;vehicle_id:string;registration_number:string;company_name:string;vehicle_name:string|null;
+  customer_name:string;phone_number:string;final_price:number|string;sold_date:Date|string;created_at:Date|string;
+};
+function fromSaleHistory(row: SaleHistoryRow): SaleHistory {
+  return { id:row.id,vehicleId:row.vehicle_id,registrationNumber:row.registration_number,companyName:row.company_name,
+    vehicleName:row.vehicle_name,customerName:row.customer_name,phone:row.phone_number,finalPrice:Number(row.final_price),
+    soldDate:dateOnly(row.sold_date),createdAt:iso(row.created_at) };
+}
+
+const saleHistorySelect = `SELECT h.id,h.vehicle_id,h.registration_number,h.company_name,v.vehicle_name,u.name AS customer_name,
+  u.phone_number,h.final_price,h.sold_date,h.created_at FROM sale_history h JOIN users u ON u.id=h.user_id
+  LEFT JOIN sale_vehicles v ON v.id=h.vehicle_id`;
+
+export async function listSaleHistory(db:Queryable):Promise<SaleHistory[]> {
+  const result=await db.query<SaleHistoryRow>(`${saleHistorySelect} ORDER BY h.sold_date DESC,h.created_at DESC`);
+  return result.rows.map(fromSaleHistory);
+}
+
+export async function createSaleHistory(db:Pool,input:SaleHistoryInput):Promise<{history:SaleHistory;remainingUnits:number}|"not_found"|"out_of_stock"> {
+  const id=randomUUID();
+  const outcome=await transaction(db,async(client)=>{
+    const selected=await client.query<{id:string;registration_number:string;company_name:string;specifications:Record<string,string>|string;
+      vehicle_images:Buffer[]|null;brochure_pdf:Buffer|null;description:string;units_available:number;status:VehicleListing["status"]}>(
+      "SELECT id,registration_number,company_name,specifications,vehicle_images,brochure_pdf,description,units_available,status FROM sale_vehicles WHERE id=$1 FOR UPDATE",[input.vehicleId]);
+    const vehicle=selected.rows[0];
+    if(!vehicle)return "not_found" as const;
+    if(vehicle.units_available<1||vehicle.status!=="available")return "out_of_stock" as const;
+    const userId=await upsertHistoryCustomer(client,input);
+    const images=vehicle.vehicle_images??[];
+    const imagesSql=images.length?`ARRAY[${images.map((_,index)=>`decode($${index+2},'hex')`).join(",")}]`:"'{}'::bytea[]";
+    const imageValues=images.map((image)=>image.toString("hex"));
+    const vehicleParam=imageValues.length+2;
+    await client.query(`INSERT INTO sale_history(id,vehicle_id,registration_number,company_name,specifications,vehicle_images,brochure_pdf,description,user_id,final_price,sold_date)
+      VALUES($1,$${vehicleParam},$${vehicleParam+1},$${vehicleParam+2},$${vehicleParam+3}::jsonb,${imagesSql},$${vehicleParam+4},$${vehicleParam+5},$${vehicleParam+6},$${vehicleParam+7},$${vehicleParam+8})`,
+      [id,...imageValues,input.vehicleId,vehicle.registration_number,vehicle.company_name,JSON.stringify(json(vehicle.specifications)),vehicle.brochure_pdf,
+        vehicle.description,userId,input.finalPrice,input.soldDate]);
+    const remaining=vehicle.units_available-1;
+    await client.query("UPDATE sale_vehicles SET units_available=$1,status=$2,updated_at=NOW() WHERE id=$3",
+      [remaining,remaining===0?"sold":vehicle.status,input.vehicleId]);
+    return remaining;
+  });
+  if(outcome==="not_found"||outcome==="out_of_stock")return outcome;
+  const result=await db.query<SaleHistoryRow>(`${saleHistorySelect} WHERE h.id=$1`,[id]);
+  return result.rows[0]?{history:fromSaleHistory(result.rows[0]),remainingUnits:outcome}:"not_found";
 }
 
 type SeedMachine = MachineInput;

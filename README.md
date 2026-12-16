@@ -1,24 +1,6 @@
 # Anika Enterprises — Hostinger monorepo
 
-# Project Structure 
-AnikaCranes/
-├── public/
-│   ├── package.json
-│   ├── next.config.js
-│   └── src/
-├── admin/
-│   ├── package.json
-│   ├── vite.config.ts
-│   └── src/
-├── backend/
-│   ├── package.json
-│   ├── tsconfig.json
-│   └── src/
-│       └── server.ts
-├── package.json
-└── README.md
-
-This repository separates the product into three independently deployable applications, coordinated by the root npm workspace:
+This single GitHub repository contains three independently deployable applications, coordinated by the root npm workspace:
 
 | Folder | Application | Production address |
 | --- | --- | --- |
@@ -27,6 +9,18 @@ This repository separates the product into three independently deployable applic
 | `backend/` | Express API and PostgreSQL access | `https://server.anikacranes.com` |
 
 The API is the only app that connects to PostgreSQL. Admin and the public website call it over HTTPS. Each app has its own `package.json`; the repository root has one `package-lock.json` to keep dependency installs consistent.
+
+## Local development
+
+Use the machine's installed Node.js (22.12 or later); do not install Node.js in the app folders. Install all app dependencies once from the repository root with `npm ci`.
+
+| App | Start command | Local address |
+| --- | --- | --- |
+| Public | `npm run dev:public` | `http://localhost:3000` |
+| Admin | `npm run dev:admin` | `http://localhost:5173` |
+| Backend API | `npm run dev:backend` | `http://localhost:4000` |
+
+Create a private `backend/.env` from `backend/.env.example` and set the database and admin credentials there. Never place live credentials in a tracked example file.
 
 ## Hostinger deployment settings
 
@@ -42,6 +36,6 @@ Use Node.js 22.12 or newer. Configure secrets in Hostinger's app settings, never
 
 Detailed domain, environment, cross-account DNS, and smoke-check instructions are in each app's `HOSTINGER_DEPLOYMENT.md`.
 
-## Local development and tests
+## Tests and builds
 
-Install dependencies from the repository root with `npm ci`. The API requires a local `backend/.env` based on `backend/.env.example`. The Admin Vite development server proxies API requests to `http://localhost:4000`. Run `npm test` and `npm run build` from the root to check the complete workspace.
+The Admin Vite development server proxies API requests to `http://localhost:4000`. Run `npm test`, `npm run lint`, or `npm run build` from the root to check the complete workspace. Backend unit tests use an isolated in-memory PostgreSQL emulator and do not connect to `DATABASE_URL`.

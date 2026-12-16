@@ -15,7 +15,7 @@ beforeAll(async()=>{
   adminDistPath=await mkdtemp(join(tmpdir(),"anika-admin-dist-"));
   await mkdir(join(adminDistPath,"assets"));
   await writeFile(join(adminDistPath,"index.html"),"<!doctype html><title>Admin fixture</title>");
-  await writeFile(join(adminDistPath,"anika-logo.svg"),"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>");
+  await writeFile(join(adminDistPath,"anika-logo.png"),Buffer.from([137,80,78,71,13,10,26,10]));
   await writeFile(join(adminDistPath,"assets","app.js"),"window.adminReady = true;");
   app=createApiApp({...appOrigin,adminDistPath});
 });
@@ -37,7 +37,7 @@ describe("combined Admin and API service",()=>{
   });
 
   it("serves the Admin logo from the combined service",async()=>{
-    const logo=await request(app).get("/admin/anika-logo.svg").expect(200).expect("Content-Type",/svg/);
-    expect(logo.body.toString("utf8")).toContain("<svg");
+    const logo=await request(app).get("/admin/anika-logo.png").expect(200).expect("Content-Type",/image\/png/);
+    expect(logo.body.subarray(0,8)).toEqual(Buffer.from([137,80,78,71,13,10,26,10]));
   });
 });

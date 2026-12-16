@@ -1,0 +1,14 @@
+ANIKA CRANES PROJECT RULES
+
+1. Read this file before starting every task in this project and follow its rules.
+2. Do only the work the user requested. Do not make extra changes or remove files without a clear reason and user authorization.
+3. Preserve the root AnikaCraneslogo.png. It is the approved company logo and the default vehicle image when an administrator does not upload a vehicle photo.
+4. Use the approved PNG logo anywhere the project displays the Anika Enterprises logo, including the public website and Admin panel. Do not substitute or delete the approved logo.
+5. For vehicle listings, retain an administrator-uploaded photo. Use AnikaCraneslogo.png only when no vehicle photo has been supplied.
+6. Keep changes small and focused. Before implementation work, state the steps, affected features/files, additions, replacements, and removals. Do not remove existing files or assets unless they are demonstrably unused, the removal is part of the requested work, and the user has authorized it.
+7. Do not install Node.js or project dependencies separately in application folders without the user asking. Use the machine's existing Node.js and the repository's documented dependency setup.
+8. Do not run tests, builds, or other verification commands unless the user asks for verification. If asked, report the exact commands and results.
+9. Do not deploy, publish, push, or send messages externally unless explicitly requested.
+10. Do not expose, copy, or commit secrets. Keep environment-specific credentials in ignored environment files or hosting settings.
+11. Preserve existing user changes. Inspect Git status before editing, and do not overwrite unrelated modifications.
+12. After each task, summarize files changed, behavior changed, removals (if any), and verification performed or skipped.

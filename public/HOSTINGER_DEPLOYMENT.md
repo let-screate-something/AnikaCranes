@@ -20,6 +20,8 @@ Set this environment variable in the app settings (available to the Next.js serv
 
 The API URL is used by the server-rendered inventory pages and enquiry proxy. Vehicle images and brochures returned as relative API paths are resolved against this URL. The public app makes server-to-server API requests, so it does not need browser CORS access.
 
+The public logo and favicon are served from `public/images/anika-logo.png`. Keep that asset in the deployment source bundle.
+
 ## Domain and DNS
 
 Add the domain to the Hostinger website first. Since the domain is held in another Hostinger account, follow Hostinger's cross-account verification flow, then point the domain to the hosting website using the exact DNS records shown in hPanel. Do not remove existing mail records unless you intend to move email too.

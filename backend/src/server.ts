@@ -5,6 +5,7 @@ import { Pool } from "pg";
 import { resolve } from "node:path";
 import { fillVehicleImageDefaults, initializeDatabase, migrateLegacyInventory, seedDatabase } from "./database.js";
 import { createApiApp } from "./app.js";
+import { instrumentPoolQueryTiming } from "./diagnostics.js";
 
 const adminEmail = process.env.ADMIN_EMAIL;
 const adminPassword = process.env.ADMIN_PASSWORD;
@@ -23,19 +24,25 @@ const configuredAdminPassword = adminPassword;
 const configuredSessionSecret = sessionSecret;
 
 const db = new Pool({ connectionString: databaseUrl, max: 5, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000 });
+const diagnostics = process.env.NODE_ENV !== "production" || process.env.DB_QUERY_TIMING === "true";
+if (diagnostics) instrumentPoolQueryTiming(db);
 const port = Number(process.env.PORT ?? 4000);
 const adminDistCandidates = [resolve(process.cwd(), "admin/dist"), resolve(process.cwd(), "../admin/dist")];
 const adminDistPath = adminDistCandidates.find(existsSync) ?? adminDistCandidates[1];
-const defaultVehicleImagePath = resolve(process.cwd(), "assets", "default-vehicle.jpeg");
+const defaultVehicleImagePath = resolve(process.cwd(), "assets", "AnikaCraneslogo.png");
+const previousDefaultVehicleImagePath = resolve(process.cwd(), "assets", "default-vehicle.jpeg");
 
 async function start(): Promise<void> {
   await initializeDatabase(db);
   await migrateLegacyInventory(db);
   if (process.env.NODE_ENV !== "production" || process.env.SEED_SAMPLE_DATA === "true") await seedDatabase(db);
   const defaultVehicleImage = await readFile(defaultVehicleImagePath);
-  const imageDefaults = await fillVehicleImageDefaults(db, defaultVehicleImage);
+  const previousDefaultVehicleImage = existsSync(previousDefaultVehicleImagePath)
+    ? await readFile(previousDefaultVehicleImagePath)
+    : undefined;
+  const imageDefaults = await fillVehicleImageDefaults(db, defaultVehicleImage, previousDefaultVehicleImage);
   if (imageDefaults.rentals || imageDefaults.sales) {
-    console.log(`Added default AE logo to ${imageDefaults.rentals} rental and ${imageDefaults.sales} sale vehicle records.`);
+    console.log(`Applied default vehicle logo to ${imageDefaults.rentals} rental and ${imageDefaults.sales} sale vehicle records.`);
   }
   const app = createApiApp({ db, adminEmail: configuredAdminEmail, adminPassword: configuredAdminPassword,
     sessionSecret: configuredSessionSecret,
@@ -44,7 +51,8 @@ async function start(): Promise<void> {
     adminDistPath,
     defaultVehicleImagePath,
     defaultVehicleImage,
-    production: process.env.NODE_ENV === "production" });
+    production: process.env.NODE_ENV === "production",
+    diagnostics });
   const server = app.listen(port, () => console.log(`Anika API listening on port ${port}`));
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     process.on(signal, () => server.close(() => { void db.end().finally(() => process.exit(0)); }));

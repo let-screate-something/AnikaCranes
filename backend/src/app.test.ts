@@ -20,17 +20,17 @@ describe("inventory and admin API", () => {
     expect(response.body.machines.every((machine: { forRent: boolean; status: string }) => machine.forRent && machine.status === "available")).toBe(true);
   });
 
-  it("serves the bundled AE image for a vehicle with no uploaded photos", async () => {
+  it("serves the bundled Anika logo for a vehicle with no uploaded photos", async () => {
     const vehicles = await request(app).get("/api/machines?mode=sale").expect(200);
     const vehicle = vehicles.body.machines[0] as { id: string };
     const listing = await request(app).get(`/api/vehicles/${vehicle.id}?mode=sale`).expect(200);
     expect(listing.body.vehicle.photos).toEqual(["/api/default-vehicle-image"]);
-    const image = await request(app).get(listing.body.vehicle.photos[0]).expect(200).expect("Content-Type", /image\/jpeg/)
+    const image = await request(app).get(listing.body.vehicle.photos[0]).expect(200).expect("Content-Type", /image\/png/)
       .expect("Cross-Origin-Resource-Policy", "cross-origin");
-    expect(image.body.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));
+    expect(image.body.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   });
 
-  it("stores the default AE logo in a new listing when no photo is uploaded", async () => {
+  it("stores the default Anika logo in a new listing when no photo is uploaded", async () => {
     const client = request.agent(app);
     await client.post("/api/admin/login").send({ email: "admin@example.test", password: "correct-local-password" }).expect(200);
     const created = await client.post("/api/admin/vehicles?mode=rent").send({
@@ -40,9 +40,9 @@ describe("inventory and admin API", () => {
     }).expect(201);
     const vehicleId = created.body.vehicle.id as string;
     const stored = await db.query<{ vehicle_images: Buffer[] }>("SELECT vehicle_images FROM rental_vehicles WHERE id=$1", [vehicleId]);
-    const defaultLogo = await readFile(resolve(process.cwd(), "assets", "default-vehicle.jpeg"));
+    const defaultLogo = await readFile(resolve(process.cwd(), "assets", "AnikaCraneslogo.png"));
     expect(stored.rows[0].vehicle_images[0]).toEqual(defaultLogo);
-    const photo = await request(app).get(created.body.vehicle.photos[0]).expect(200).expect("Content-Type", /image\/jpeg/);
+    const photo = await request(app).get(created.body.vehicle.photos[0]).expect(200).expect("Content-Type", /image\/png/);
     expect(photo.body).toEqual(defaultLogo);
     await db.query("DELETE FROM rental_vehicles WHERE id=$1", [vehicleId]);
   });
@@ -179,5 +179,24 @@ describe("inventory and admin API", () => {
     const client=request.agent(app);
     await client.post("/api/admin/login").send({email:"admin@example.test",password:"correct-local-password"}).expect(200);
     await client.delete(`/api/admin/vehicles/${rental.id}`).expect(409);
+  });
+
+  it("protects and exposes rental and sale history operations to admins", async () => {
+    await request(app).get("/api/admin/history/rentals").expect(401);
+    const rental=await createVehicleListing(db,"rent",{registrationNumber:"HISTORY-RENT-API",companyName:"Test Make",vehicleName:"History Rental",
+      category:"Cranes",specifications:{},operationalHours:null,description:"History route",rentPerHour:1000,price:null,unitsAvailable:null,
+      status:"available",vehicleImages:[],brochurePdf:null,brochureFilename:null});
+    const sale=await createVehicleListing(db,"sale",{registrationNumber:"HISTORY-SALE-API",companyName:"Test Make",vehicleName:"History Sale",
+      category:"Cranes",specifications:{capacity:"20t"},operationalHours:null,description:"History route",rentPerHour:null,price:500000,unitsAvailable:1,
+      status:"available",vehicleImages:[],brochurePdf:null,brochureFilename:null});
+    const cookie=`anika_admin_session=${createSessionToken("admin@example.test","test-secret-that-is-long-enough")}`;
+    const rentalRecord=await request(app).post("/api/admin/history/rentals").set("Cookie",cookie).send({vehicleId:rental.id,name:"Rental Customer",phone:"+91 90000-12345",
+      paidAmount:15000,startDate:"2026-03-01",endDate:"2026-03-03"}).expect(201);
+    expect(rentalRecord.body.history.registrationNumber).toBe(rental.registrationNumber);
+    await request(app).get("/api/admin/history/rentals").set("Cookie",cookie).expect(200).expect(({body})=>expect(body.history.some((record:{id:string})=>record.id===rentalRecord.body.history.id)).toBe(true));
+    const saleRecord=await request(app).post("/api/admin/history/sales").set("Cookie",cookie).send({vehicleId:sale.id,name:"Sale Customer",phone:"+91 90000-98765",
+      finalPrice:475000,soldDate:"2026-03-02"}).expect(201);
+    expect(saleRecord.body.remainingUnits).toBe(0);
+    await request(app).get("/api/admin/history/sales").set("Cookie",cookie).expect(200).expect(({body})=>expect(body.history.some((record:{id:string})=>record.id===saleRecord.body.history.id)).toBe(true));
   });
 });

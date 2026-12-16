@@ -84,3 +84,21 @@ export type EnquiryInput = {
   requestedDate?: string;
   details?: string;
 };
+
+export type RentalHistoryInput = {
+  vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string;
+  paidAmount?: number | null; startDate: string; endDate: string;
+};
+export type RentalHistory = {
+  id: string; vehicleId: string; registrationNumber: string; vehicleName: string | null;
+  customerName: string; phone: string; paidAmount: number | null;
+  startDate: string; endDate: string; createdAt: string;
+};
+export type SaleHistoryInput = {
+  vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string;
+  finalPrice: number; soldDate: string;
+};
+export type SaleHistory = {
+  id: string; vehicleId: string; registrationNumber: string; companyName: string; vehicleName: string | null;
+  customerName: string; phone: string; finalPrice: number; soldDate: string; createdAt: string;
+};

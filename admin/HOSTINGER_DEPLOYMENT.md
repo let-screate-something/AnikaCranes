@@ -20,6 +20,8 @@ Set these **build-time** variables in the Admin app settings. Vite embeds them i
 
 The Admin panel uses a signed, expiring HttpOnly session cookie issued by the API. Both sites use HTTPS and are subdomains of the same domain; the Admin app sends credentialed requests to the API. The API's `ADMIN_ORIGIN` must exactly match `https://admin.anikacranes.com`.
 
+The Admin panel logo is bundled as `admin/public/anika-logo.png`; keep that asset in the deployment source bundle.
+
 ## Verify
 
 After DNS and HTTPS are active, confirm the Admin page loads, login works, and the panel can list and edit inventory. Test logout and then verify that protected screens require sign-in again.

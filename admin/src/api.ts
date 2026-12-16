@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import type { Enquiry, Machine, MachineDraft, VehicleUpload } from "./types";
+import type { Enquiry, Machine, MachineDraft, RentalHistory, SaleHistory, VehicleUpload } from "./types";
 
 const apiBaseUrl = (import.meta.env.VITE_COLOCATED_ADMIN === "true"
   ? ""
@@ -59,6 +59,12 @@ export const api = {
   logout: () => request<void>("/api/admin/logout", { method: "POST" }),
   machines: () => request<{ machines: Machine[] }>("/api/admin/machines"),
   enquiries: () => request<{ enquiries: Enquiry[] }>("/api/admin/enquiries"),
+  rentalHistory: () => request<{ history: RentalHistory[] }>("/api/admin/history/rentals"),
+  createRentalHistory: (record: { vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string; paidAmount: number | null; startDate: string; endDate: string }) =>
+    request<{ history: RentalHistory }>("/api/admin/history/rentals", { method: "POST", body: JSON.stringify(record) }),
+  saleHistory: () => request<{ history: SaleHistory[] }>("/api/admin/history/sales"),
+  createSaleHistory: (record: { vehicleId: string; name: string; phone: string; whatsapp?: string; email?: string; finalPrice: number; soldDate: string }) =>
+    request<{ history: SaleHistory; remainingUnits: number }>("/api/admin/history/sales", { method: "POST", body: JSON.stringify(record) }),
   updateEnquiryStatus: (id: string, status: Enquiry["status"]) => request<{ enquiry: Enquiry }>(`/api/admin/enquiries/${id}/status`, { method: "PATCH", body: JSON.stringify({ status }) }),
   createMachine: async (machine: MachineDraft, files: VehicleUpload[]) => {
     const modes = ([machine.forRent && "rent", machine.forSale && "sale"].filter(Boolean)) as Array<"rent" | "sale">;

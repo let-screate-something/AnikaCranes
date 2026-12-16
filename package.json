@@ -1,0 +1,27 @@
+{
+  "name": "anika-enterprises-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "workspaces": [
+    "public",
+    "admin",
+    "backend"
+  ],
+  "scripts": {
+    "dev:public": "npm run dev --workspace=anika-public-site",
+    "dev:admin": "npm run dev --workspace=anika-admin",
+    "dev:backend": "npm run dev --workspace=anika-backend-platform",
+    "build:public": "npm run build --workspace=anika-public-site",
+    "start:public": "npm run start --workspace=anika-public-site",
+    "build:admin": "npm run build:hostinger --workspace=anika-admin",
+    "start:admin": "npm run start:hostinger --workspace=anika-admin",
+    "build:backend": "npm run build:api --workspace=anika-backend-platform",
+    "start:backend": "npm run start:api --workspace=anika-backend-platform",
+    "build": "npm run build:public && npm run build:admin && npm run build:backend",
+    "test": "npm run test --workspaces --if-present",
+    "lint": "npm run lint --workspaces --if-present"
+  }
+}

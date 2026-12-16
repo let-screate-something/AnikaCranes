@@ -7,9 +7,10 @@ import type { Pool } from "pg";
 import { ZodError } from "zod";
 import { join } from "node:path";
 import { readFile } from "node:fs/promises";
+import { requestTimingMiddleware } from "./diagnostics.js";
 import { clearSession, issueSession, requireAdmin, safeEqual } from "./auth.js";
-import { createCanonicalEnquiry, createVehicleListing, deleteLinkedVehicleListings, getVehicleListing, listCanonicalEnquiries, listVehicleListings, updateCanonicalEnquiryStatus, updateVehicleListing } from "./database.js";
-import { enquiryInputSchema, vehicleInputSchema } from "./validation.js";
+import { createCanonicalEnquiry, createRentalHistory, createSaleHistory, createVehicleListing, deleteLinkedVehicleListings, getVehicleListing, listCanonicalEnquiries, listRentalHistory, listSaleHistory, listVehicleListings, updateCanonicalEnquiryStatus, updateVehicleListing } from "./database.js";
+import { enquiryInputSchema, rentalHistoryInputSchema, saleHistoryInputSchema, vehicleInputSchema } from "./validation.js";
 
 export type ApiOptions = {
   db: Pool;
@@ -23,15 +24,18 @@ export type ApiOptions = {
   defaultVehicleImagePath?: string;
   defaultVehicleImage?: Buffer;
   production?: boolean;
+  diagnostics?: boolean;
 };
 
 export function createApiApp(options: ApiOptions) {
   const app = express();
   const adminOnly = requireAdmin(options.sessionSecret, options.adminEmail);
   const secure = options.production ?? false;
+  const defaultVehicleImagePath = options.defaultVehicleImagePath ?? join(process.cwd(), "assets", "AnikaCraneslogo.png");
   const getDefaultVehicleImage = () => options.defaultVehicleImage
     ? Promise.resolve(options.defaultVehicleImage)
-    : readFile(options.defaultVehicleImagePath ?? join(process.cwd(), "assets", "default-vehicle.jpeg"));
+    : readFile(defaultVehicleImagePath);
+  const routeId = (req: express.Request) => typeof req.params.id === "string" ? req.params.id : undefined;
 
   app.disable("x-powered-by");
   // Public vehicle photos are served by Render and embedded by the Vercel site.
@@ -39,6 +43,7 @@ export function createApiApp(options: ApiOptions) {
   const allowedOrigins = new Set([options.adminOrigin, options.legacyAdminOrigin, options.publicOrigin, ...(options.production ? [] : ["http://localhost:5173"])]
     .filter((origin): origin is string => Boolean(origin)));
   app.use(cors({ origin: (origin, callback) => callback(null, !origin || allowedOrigins.has(origin)), credentials: true }));
+  if (options.diagnostics) app.use(requestTimingMiddleware);
   if (secure) {
     const allowedAdminOrigins = new Set([options.adminOrigin, options.legacyAdminOrigin].filter(Boolean));
     app.use("/api/admin", (req, res, next) => {
@@ -70,7 +75,7 @@ export function createApiApp(options: ApiOptions) {
   app.get("/health", (_req, res) => res.json({ status: "ok" }));
   app.get("/api/default-vehicle-image", (_req, res, next) => {
     res.set("Cache-Control", "public, max-age=86400").sendFile(
-      options.defaultVehicleImagePath ?? join(process.cwd(), "assets", "default-vehicle.jpeg"),
+      defaultVehicleImagePath,
       (error) => { if (error) next(error); },
     );
   });
@@ -162,10 +167,14 @@ export function createApiApp(options: ApiOptions) {
   app.put("/api/admin/vehicles/:id", adminOnly, async (req, res) => {
     const mode = req.query.mode;
     if (mode !== "rent" && mode !== "sale") { res.status(400).json({ error: "Mode must be rent or sale." }); return; }
-    await saveVehicle(req, res, mode, req.params.id);
+    const id=routeId(req);
+    if(!id){res.status(400).json({error:"Vehicle id is invalid."});return;}
+    await saveVehicle(req, res, mode, id);
   });
   app.delete("/api/admin/vehicles/:id", adminOnly, async (req, res) => {
-    const result=await deleteLinkedVehicleListings(options.db,req.params.id);
+    const id=routeId(req);
+    if(!id){res.status(400).json({error:"Vehicle id is invalid."});return;}
+    const result=await deleteLinkedVehicleListings(options.db,id);
     if(result==="not_found"){res.status(404).json({error:"Vehicle not found."});return;}
     if(result==="has_history"){res.status(409).json({error:"This vehicle has rental or sale history and cannot be deleted."});return;}
     res.status(204).end();
@@ -188,7 +197,9 @@ export function createApiApp(options: ApiOptions) {
   app.post("/api/admin/vehicles/:id/files", adminOnly, async (req, res) => {
     const upload = req.body as { files?: Array<{kind?: string;name?: string;mimeType?: string;dataBase64?: string}> };
     if (!Array.isArray(upload.files) || upload.files.length < 1 || upload.files.length > 13) { res.status(400).json({ error: "Choose up to 12 photos and one brochure." }); return; }
-    const existing = await getVehicleListing(options.db, req.params.id);
+    const id=routeId(req);
+    if(!id){res.status(400).json({error:"Vehicle id is invalid."});return;}
+    const existing = await getVehicleListing(options.db, id);
     if (!existing) { res.status(404).json({ error: "Vehicle not found." }); return; }
     const accepted = [];
     for (const file of upload.files) {
@@ -273,12 +284,39 @@ export function createApiApp(options: ApiOptions) {
       res.status(400).json({ error: "Status must be live or solved." });
       return;
     }
-    const enquiry = await updateCanonicalEnquiryStatus(options.db, req.params.id, status);
+    const id=routeId(req);
+    if(!id){res.status(400).json({error:"Enquiry id is invalid."});return;}
+    const enquiry = await updateCanonicalEnquiryStatus(options.db, id, status);
     if (!enquiry) {
       res.status(404).json({ error: "Enquiry not found." });
       return;
     }
     res.json({ enquiry });
+  });
+
+  app.get("/api/admin/history/rentals", adminOnly, async (_req, res) => {
+    res.json({ history: await listRentalHistory(options.db) });
+  });
+
+  app.post("/api/admin/history/rentals", adminOnly, async (req, res) => {
+    const parsed = rentalHistoryInputSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: "Rental history details are invalid.", details: parsed.error.flatten() }); return; }
+    const history = await createRentalHistory(options.db, parsed.data);
+    if (!history) { res.status(404).json({ error: "Rental vehicle not found." }); return; }
+    res.status(201).json({ history });
+  });
+
+  app.get("/api/admin/history/sales", adminOnly, async (_req, res) => {
+    res.json({ history: await listSaleHistory(options.db) });
+  });
+
+  app.post("/api/admin/history/sales", adminOnly, async (req, res) => {
+    const parsed = saleHistoryInputSchema.safeParse(req.body);
+    if (!parsed.success) { res.status(400).json({ error: "Sale history details are invalid.", details: parsed.error.flatten() }); return; }
+    const result = await createSaleHistory(options.db, parsed.data);
+    if (result === "not_found") { res.status(404).json({ error: "Sale vehicle not found." }); return; }
+    if (result === "out_of_stock") { res.status(409).json({ error: "This sale listing has no available units." }); return; }
+    res.status(201).json(result);
   });
 
   if (options.adminDistPath) {

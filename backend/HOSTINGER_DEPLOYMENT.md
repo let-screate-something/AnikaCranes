@@ -25,6 +25,10 @@ Set these server-side variables in Hostinger:
 
 Allow Hostinger to provide `PORT`. Do not expose secrets as `VITE_*` or `NEXT_PUBLIC_*` variables. Keep PostgreSQL external for this first move; Hostinger Web Hosting does not provide PostgreSQL directly. Use a VPS only if you later decide to move PostgreSQL into Hostinger.
 
+Keep `backend/assets/AnikaCraneslogo.png` in the deployed API app. It is served as the fallback vehicle photo when a listing has no uploaded photo. On startup, the API also replaces empty photo arrays and the exact previous bundled JPEG placeholder; uploaded vehicle photos are preserved.
+
+Keep `backend/assets/default-vehicle.jpeg` through at least one successful API startup against the existing database. The API uses that file to identify old bundled placeholders safely. It can be removed after those records have been migrated.
+
 ## Domain
 
 Connect `server.anikacranes.com` to this app using the DNS record Hostinger displays. Because the domain is in another Hostinger account, follow its domain ownership verification flow. Do not change nameservers or remove mail records unless Hostinger's setup specifically requires it and you understand the email impact.

@@ -17,7 +17,7 @@ export default async function HomePage() {
           <div className="hero-actions"><Link className="button button-primary" href="/rent">Explore rental fleet <span aria-hidden="true">↗</span></Link><Link className="text-link" href="/contact">Talk to our team <span aria-hidden="true">→</span></Link></div>
           <div className="hero-proof"><div className="proof-number">24<span>/7</span></div><p>Dispatch support<br />when the job calls</p><i /></div>
         </div>
-        <div className="hero-brand-lockup"><Image src="/images/anika-logo.svg" alt="Anika Enterprises AE logo" width={150} height={150} priority /><p>Crane hire · Heavy transport · Dealership</p></div>
+        <div className="hero-brand-lockup"><Image src="/images/anika-logo.png" alt="Anika Enterprises AE logo" width={150} height={150} priority /><p>Crane hire · Heavy transport · Dealership</p></div>
       </section>
 
       <section className="section fleet-preview">

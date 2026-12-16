@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createCanonicalEnquiry, createVehicleListing, fillVehicleImageDefaults, initializeDatabase, listCanonicalEnquiries, listVehicleListings, migrateLegacyInventory, seedDatabase, updateVehicleListing } from "./database.js";
+import { createCanonicalEnquiry, createRentalHistory, createSaleHistory, createVehicleListing, fillVehicleImageDefaults, initializeDatabase, listCanonicalEnquiries, listRentalHistory, listSaleHistory, listVehicleListings, migrateLegacyInventory, seedDatabase, updateVehicleListing } from "./database.js";
 import { createTestPool } from "./test-db.js";
 
 const db = createTestPool();
@@ -46,6 +46,41 @@ describe("approved PostgreSQL schema", () => {
     const stored = await db.query<{vehicle_images:Buffer[]}>("SELECT vehicle_images FROM sale_vehicles WHERE id=$1", [existingPhotoVehicle.id]);
     expect(stored.rows[0].vehicle_images[0]).toEqual(uploadedPhoto);
     expect(await fillVehicleImageDefaults(db, logo)).toEqual({ rentals: 0, sales: 0 });
+  });
+
+  it("replaces only the exact previous bundled placeholder and preserves uploaded photos", async () => {
+    const oldPlaceholder=Buffer.from([0xff,0xd8,0xff,0x01]);
+    const newLogo=Buffer.from([0x89,0x50,0x4e,0x47]);
+    const defaulted=await createVehicleListing(db,"sale",{registrationNumber:"OLD-DEFAULT-1",companyName:"Test",vehicleName:"Placeholder",
+      category:"Cranes",specifications:{},operationalHours:null,description:"Old default",rentPerHour:null,price:1,unitsAvailable:1,status:"available",
+      vehicleImages:[oldPlaceholder],brochurePdf:null,brochureFilename:null});
+    const uploaded=await createVehicleListing(db,"sale",{registrationNumber:"REAL-PHOTO-1",companyName:"Test",vehicleName:"Uploaded",
+      category:"Cranes",specifications:{},operationalHours:null,description:"Real photo",rentPerHour:null,price:1,unitsAvailable:1,status:"available",
+      vehicleImages:[Buffer.from([0x11,0x22,0x33])],brochurePdf:null,brochureFilename:null});
+    expect(await fillVehicleImageDefaults(db,newLogo,oldPlaceholder)).toEqual({rentals:5,sales:6});
+    expect((await db.query<{vehicle_images:Buffer[]}>("SELECT vehicle_images FROM sale_vehicles WHERE id=$1",[defaulted.id])).rows[0].vehicle_images[0]).toEqual(newLogo);
+    expect((await db.query<{vehicle_images:Buffer[]}>("SELECT vehicle_images FROM sale_vehicles WHERE id=$1",[uploaded.id])).rows[0].vehicle_images[0]).toEqual(Buffer.from([0x11,0x22,0x33]));
+  });
+
+  it("records rental history against a customer and preserves the registration snapshot", async () => {
+    const vehicle=(await listVehicleListings(db,{mode:"rent"}))[0];
+    const history=await createRentalHistory(db,{vehicleId:vehicle.id,name:"Test Customer",phone:"+91 90000-00000",paidAmount:12500,
+      startDate:"2026-02-10",endDate:"2026-02-12"});
+    expect(history).toMatchObject({registrationNumber:vehicle.registrationNumber,customerName:"Test Customer",phone:"+919000000000",paidAmount:12500,
+      startDate:"2026-02-10",endDate:"2026-02-12"});
+    expect(await listRentalHistory(db)).toHaveLength(1);
+  });
+
+  it("records a sale, decrements stock, and prevents selling beyond available quantity", async () => {
+    const vehicle=(await listVehicleListings(db,{mode:"sale"}))[0];
+    const sold=await createSaleHistory(db,{vehicleId:vehicle.id,name:"Buyer",phone:"+91 91111-11111",finalPrice:2500000,soldDate:"2026-02-11"});
+    expect(sold).not.toBe("not_found");
+    expect(sold).not.toBe("out_of_stock");
+    if(sold==="not_found"||sold==="out_of_stock")throw new Error("Sale was not recorded.");
+    expect(sold.history).toMatchObject({registrationNumber:vehicle.registrationNumber,finalPrice:2500000,soldDate:"2026-02-11"});
+    expect(sold.remainingUnits).toBe(0);
+    expect(await createSaleHistory(db,{vehicleId:vehicle.id,name:"Buyer 2",phone:"+91 92222-22222",finalPrice:2500000,soldDate:"2026-02-12"})).toBe("out_of_stock");
+    expect(await listSaleHistory(db)).toHaveLength(1);
   });
 
   it("updates listing details without replacing stored files", async () => {

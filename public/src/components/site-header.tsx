@@ -17,7 +17,7 @@ export function SiteHeader() {
   return (
     <header className="site-header">
       <Link className="brand" href="/" aria-label="Anika Enterprises home">
-        <Image className="brand-mark" src="/images/anika-logo.svg" alt="" width={40} height={40} priority />
+        <Image className="brand-mark" src="/images/anika-logo.png" alt="" width={40} height={40} priority />
         <span>Anika <b>Enterprises</b><small>CRANES &amp; TRANSPORT</small></span>
       </Link>
       <nav aria-label="Main navigation">
