@@ -7,7 +7,7 @@ Deploy this repository as the public Next.js app at `https://anikacranes.com`.
 - Repository: the new Anika monorepo
 - Root directory: `public`
 - Framework: Next.js
-- Build command: `npm run build`
+- Build command: `npm run build:public`
 - Output directory: `.next`
 - Start command: `npm run start`
 - Node.js: 22.12 or later (24 is also supported by Hostinger's current Node.js runtime list)

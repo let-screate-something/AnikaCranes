@@ -8,7 +8,7 @@ Deploy the `admin/` workspace as a separate Node.js app at `https://admin.anikac
 - Root directory: `admin`
 - Framework: Other (the Admin uses its custom Node.js static server)
 - Runtime: Node.js 22.x (22.12 or later)
-- Build command: `npm run build`
+- Build command: `npm run build:admin`
 - Output directory: `dist`
 - Entry file: `hostinger-server.mjs`
 - Domain: `admin.anikacranes.com`

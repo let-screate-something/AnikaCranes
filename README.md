@@ -29,9 +29,9 @@ Deploy each app from the same repository with these per-app settings:
 
 | App | Root directory | Build command | Start command / entry file |
 | --- | --- | --- | --- |
-| Public | `public` | `npm run build` | `npm run start` |
-| Admin | `admin` | `npm run build` | Entry file: `hostinger-server.mjs` |
-| Backend | `backend` | `npm run build` | Entry file: `dist/backend/src/server.js` |
+| Public | `public` | `npm run build:public` | `npm run start` |
+| Admin | `admin` | `npm run build:admin` | Entry file: `hostinger-server.mjs` |
+| Backend | `backend` | `npm run build:backend` | Entry file: `dist/backend/src/server.js` |
 
 Create three separate Hostinger Node.js apps from the same GitHub repository and `main` branch. Each app has its own root directory. Select Node.js 22.x (22.12 or later). Hostinger installs dependencies from the repository's npm workspace lockfile. Configure secrets in the Backend app settings, never in Git. Set `ANIKA_API_URL` for Public and `VITE_API_URL` for Admin to `https://server.anikacranes.com`.
 
