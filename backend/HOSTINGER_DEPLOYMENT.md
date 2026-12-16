@@ -1,0 +1,34 @@
+# Hostinger deployment: API
+
+Deploy the backend workspace as a Node.js web app at `https://server.anikacranes.com`.
+
+## App settings
+
+- Repository: the new Anika monorepo
+- Root directory: `.` (repository root)
+- Build: `npm ci --include=dev && npm run build:backend`
+- Start: `npm run start:backend`
+- Runtime: Node.js 22.12 or newer; select Express/Other if Hostinger asks for a framework preset
+- Health check: `GET /health`
+
+Set these server-side variables in Hostinger:
+
+| Variable | Value |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `DATABASE_URL` | Existing PostgreSQL connection string |
+| `ADMIN_EMAIL` | Admin login email |
+| `ADMIN_PASSWORD` | Strong admin password |
+| `SESSION_SECRET` | Unique random secret, minimum 32 characters |
+| `ADMIN_ORIGIN` | `https://admin.anikacranes.com` |
+| `PUBLIC_ORIGIN` | `https://anikacranes.com` |
+
+Allow Hostinger to provide `PORT`. Do not expose secrets as `VITE_*` or `NEXT_PUBLIC_*` variables. Keep PostgreSQL external for this first move; Hostinger Web Hosting does not provide PostgreSQL directly. Use a VPS only if you later decide to move PostgreSQL into Hostinger.
+
+## Domain
+
+Connect `server.anikacranes.com` to this app using the DNS record Hostinger displays. Because the domain is in another Hostinger account, follow its domain ownership verification flow. Do not change nameservers or remove mail records unless Hostinger's setup specifically requires it and you understand the email impact.
+
+## Verify
+
+After HTTPS is active, confirm `/health`, `/api/machines`, public image and brochure URLs, Admin login from the Admin origin, and enquiry submission from the public site.
