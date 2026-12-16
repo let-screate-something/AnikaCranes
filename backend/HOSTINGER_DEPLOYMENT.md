@@ -6,14 +6,14 @@ Deploy the backend workspace as a Node.js web app at `https://server.anikacranes
 
 - Repository: the new Anika monorepo
 - Root directory: `backend`
-- Build command: `npm run build`
-- Output directory: `dist`
+- Build command: `None`
+- Output directory: `None`
 - Entry file: `dist/backend/src/server.js`
 - Framework: Other (the API starts from the compiled Node.js entry file)
 - Runtime: Node.js 22.x (22.12 or later)
 - Health check: `GET /health`
 
-The `build:backend` script installs workspace development dependencies at the repository root before compiling. Hostinger's runtime install can omit development dependencies, including TypeScript, which the build requires.
+Build the backend locally with `npm run build:backend` from the repository root, then commit the generated `backend/dist` output. The build bundles the runtime packages into `dist/backend/src/server.js`, so Hostinger does not need a build command or a runtime `node_modules` directory. Rebuild and commit `backend/dist` after backend source changes. Hostinger can keep its normal dependency-install step enabled.
 
 Set these server-side variables in Hostinger:
 
