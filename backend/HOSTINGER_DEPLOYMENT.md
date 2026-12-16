@@ -13,6 +13,8 @@ Deploy the backend workspace as a Node.js web app at `https://server.anikacranes
 - Runtime: Node.js 22.x (22.12 or later)
 - Health check: `GET /health`
 
+The `build:backend` script installs workspace development dependencies at the repository root before compiling. Hostinger's runtime install can omit development dependencies, including TypeScript, which the build requires.
+
 Set these server-side variables in Hostinger:
 
 | Variable | Value |
