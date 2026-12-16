@@ -62,10 +62,10 @@
 - Make root scripts, environment templates, deployment guides, schema documentation, and ignore rules describe the same three-app setup.
 - Retain useful tests, docs, and required assets; remove only code/assets proven obsolete by the audit and migration state.
 
-### 7. Final review and handoff
+### 7. Final review and handoff — complete
 
 - Review the diff and repository status; no tests or builds are run unless requested.
-- The earlier request to commit and push to `main` remains authorized once the changes are complete and reviewed.
+- Committed as `f56d36b` and pushed to `origin/main` per the earlier request.
 - Do not deploy; this task covers repository alignment and deployment documentation only.
 
 ## Implementation notes
@@ -82,4 +82,4 @@
 ## Change log
 
 - Step 1: completed; audit only, no application-code changes.
-- Steps 2–6: implemented; final review is pending.
+- Steps 2–7: implemented and reviewed. Tests and builds were not run, per `rules.txt`.
