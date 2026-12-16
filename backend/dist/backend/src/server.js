@@ -1,6 +1,5 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-require("dotenv/config");
 const node_fs_1 = require("node:fs");
 const promises_1 = require("node:fs/promises");
 const pg_1 = require("pg");
