@@ -5,10 +5,12 @@ Deploy the `admin/` workspace as a separate Node.js app at `https://admin.anikac
 ## App settings
 
 - Repository: the new Anika monorepo
-- Root directory: `.` (repository root)
-- Runtime: Node.js 22.12 or newer; choose Node.js / Other if asked for a preset
-- Build: `npm ci --include=dev && npm run build:admin`
-- Start: `npm run start:admin`
+- Root directory: `admin`
+- Framework: Other (the Admin uses its custom Node.js static server)
+- Runtime: Node.js 22.x (22.12 or later)
+- Build command: `npm run build`
+- Output directory: `dist`
+- Entry file: `hostinger-server.mjs`
 - Domain: `admin.anikacranes.com`
 
 Set these **build-time** variables in the Admin app settings. Vite embeds them in the browser bundle, so redeploy after changing them:

@@ -5,10 +5,12 @@ Deploy the backend workspace as a Node.js web app at `https://server.anikacranes
 ## App settings
 
 - Repository: the new Anika monorepo
-- Root directory: `.` (repository root)
-- Build: `npm ci --include=dev && npm run build:backend`
-- Start: `npm run start:backend`
-- Runtime: Node.js 22.12 or newer; select Express/Other if Hostinger asks for a framework preset
+- Root directory: `backend`
+- Build command: `npm run build`
+- Output directory: `dist`
+- Entry file: `dist/backend/src/server.js`
+- Framework: Other (the API starts from the compiled Node.js entry file)
+- Runtime: Node.js 22.x (22.12 or later)
 - Health check: `GET /health`
 
 Set these server-side variables in Hostinger:

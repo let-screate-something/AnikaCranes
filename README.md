@@ -27,13 +27,13 @@ Sample fleet records are inserted only when `SEED_SAMPLE_DATA=true`; leave it `f
 
 Deploy each app from the same repository with these per-app settings:
 
-| App | Root directory | Build command | Start command |
+| App | Root directory | Build command | Start command / entry file |
 | --- | --- | --- | --- |
-| Public | `.` (repository root) | `npm ci --include=dev && npm run build:public` | `npm run start:public` |
-| Admin | `.` (repository root) | `npm ci --include=dev && npm run build:admin` | `npm run start:admin` |
-| Backend | `.` (repository root) | `npm ci --include=dev && npm run build:backend` | `npm run start:backend` |
+| Public | `public` | `npm run build` | `npm run start` |
+| Admin | `admin` | `npm run build` | Entry file: `hostinger-server.mjs` |
+| Backend | `backend` | `npm run build` | Entry file: `dist/backend/src/server.js` |
 
-Use Node.js 22.12 or newer. Configure secrets in Hostinger's app settings, never in Git. The public and Admin apps must use `https://server.anikacranes.com` as their API address.
+Create three separate Hostinger Node.js apps from the same GitHub repository and `main` branch. Each app has its own root directory. Select Node.js 22.x (22.12 or later). Hostinger installs dependencies from the repository's npm workspace lockfile. Configure secrets in the Backend app settings, never in Git. Set `ANIKA_API_URL` for Public and `VITE_API_URL` for Admin to `https://server.anikacranes.com`.
 
 Detailed domain, environment, cross-account DNS, and smoke-check instructions are in each app's `HOSTINGER_DEPLOYMENT.md`.
 
